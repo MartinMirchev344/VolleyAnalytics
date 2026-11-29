@@ -5,7 +5,11 @@ import numpy as np
 import pytest
 
 from volleyanalytics.provenance import require_model_permission
-from volleyanalytics.training import resolve_dataset, train_detector
+from volleyanalytics.training import (
+    remove_cross_split_duplicates,
+    resolve_dataset,
+    train_detector,
+)
 from volleyanalytics.video import file_sha256
 
 
@@ -31,8 +35,49 @@ def test_dataset_classes_must_mean_the_task(tmp_path):
     assert info["license"] == "CC BY 4.0" and info["roboflow_version"] == 1
     assert "valid/images" in path.read_text()
     _dataset(tmp_path / "mixed", names="['volleyball', 'player']")
-    with pytest.raises(ValueError, match="do not mean 'volleyball'"):
+    with pytest.raises(ValueError, match="do not belong to 'ball'"):
         resolve_dataset(tmp_path / "mixed", "ball", tmp_path)
+
+
+def test_action_classes_are_checked_by_name(tmp_path):
+    _dataset(tmp_path / "actions", names="['block', 'defense', 'serve', 'set', 'spike']")
+    _, info = resolve_dataset(tmp_path / "actions", "actions", tmp_path)
+    assert list(info["classes"].values()) == ["block", "defense", "serve", "set", "spike"]
+    _dataset(tmp_path / "odd", names="['spike', 'celebration']")
+    with pytest.raises(ValueError, match="celebration"):
+        resolve_dataset(tmp_path / "odd", "actions", tmp_path)
+
+
+def test_duplicates_are_removed_from_later_splits_only(tmp_path):
+    source = tmp_path / "source"
+    _dataset(source)
+    (source / "test" / "images").mkdir(parents=True)
+    (source / "test" / "labels").mkdir(parents=True)
+    # valid/0-2.jpg equal train/0-2.jpg; valid/3-5.jpg differ; test copies valid/1.jpg and
+    # valid/4.jpg and has one new image.
+    for i in range(3, 6):
+        cv2.imwrite(
+            str(source / "valid" / "images" / f"{i}.jpg"), np.full((64, 64, 3), 9 * i, np.uint8)
+        )
+    copies = (("a", "valid/images/1.jpg"), ("c", "valid/images/4.jpg"), ("b", None))
+    for name, src in copies:
+        split = "test"
+        target = source / split / "images" / f"{name}.jpg"
+        if src:
+            target.write_bytes((source / src).read_bytes())
+        else:
+            cv2.imwrite(str(target), np.zeros((64, 64, 3), np.uint8))
+        (source / split / "labels" / f"{name}.txt").write_text("0 0.5 0.5 0.1 0.1\n")
+    summary = remove_cross_split_duplicates(source, tmp_path / "clean")
+    assert summary["kept"] == {"train": 6, "valid": 3, "test": 1}
+    assert summary["removed"] == {"train": 0, "valid": 3, "test": 2}
+    clean = tmp_path / "clean"
+    assert sorted(p.name for p in (clean / "test" / "labels").iterdir()) == ["b.txt"]
+    assert (clean / "data.yaml").is_file()
+    _, info = resolve_dataset(clean, "ball", tmp_path)
+    assert info["duplicates_removed"] == {"train": 0, "valid": 3, "test": 2}
+    with pytest.raises(ValueError, match="new folder"):
+        remove_cross_split_duplicates(source, clean)
 
 
 def test_training_writes_a_usable_manifest(tmp_path):

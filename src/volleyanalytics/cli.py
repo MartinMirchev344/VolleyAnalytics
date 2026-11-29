@@ -99,7 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
         "train", help="Fine-tune a licensed detector on a YOLO dataset (writes a model manifest)"
     )
     train.add_argument("--dataset", type=Path, required=True, help="YOLO dataset folder")
-    train.add_argument("--task", choices=("players", "ball"), required=True)
+    train.add_argument("--task", choices=("players", "ball", "actions"), required=True)
     train.add_argument("--base-model-manifest", type=Path, required=True)
     train.add_argument("--output", type=Path, required=True, help="New model folder")
     train.add_argument("--model-id", required=True, help="Name recorded in the new manifest")
@@ -111,6 +111,12 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--seed", type=int, default=1)
     train.add_argument("--dataset-source-sha256", help="Hash of the downloaded dataset zip")
     train.add_argument("--device", default="0", help="cpu or CUDA device index (e.g. 0)")
+    dedupe = commands.add_parser(
+        "dataset-dedupe",
+        help="Copy a YOLO dataset so that no image appears in more than one split",
+    )
+    dedupe.add_argument("--dataset", type=Path, required=True, help="Source YOLO dataset folder")
+    dedupe.add_argument("--output", type=Path, required=True, help="New folder for the copy")
     studio = commands.add_parser(
         "label-studio", help="Start the local Label Studio (localhost only, no telemetry)"
     )
@@ -185,6 +191,10 @@ def main(argv: list[str] | None = None) -> int:
                 device=args.device,
                 dataset_source_sha256=args.dataset_source_sha256,
             )
+        elif args.command == "dataset-dedupe":
+            from volleyanalytics.training import remove_cross_split_duplicates
+
+            result = remove_cross_split_duplicates(args.dataset, args.output)
         elif args.command == "label-studio":
             from volleyanalytics.labeling import start_label_studio
 

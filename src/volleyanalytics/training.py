@@ -6,6 +6,7 @@ manifest records the base model, the dataset and its source hash, the settings a
 validation metrics, so a reported number can always be traced to what produced it.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -19,20 +20,86 @@ from volleyanalytics.evaluation import YOLO_NAMES
 from volleyanalytics.provenance import load_json, require_model_permission
 from volleyanalytics.video import file_sha256
 
-CANONICAL_FOR_TASK = {"players": "player", "ball": "volleyball"}
+ACTIONS = ("block", "defense", "serve", "set", "spike")
+SPLITS = ("train", "valid", "test")
+DEDUPLICATION_RECORD = "deduplication.json"
+
+
+def canonical_class(task: str, name: str) -> str | None:
+    """The project's name for a dataset class, or None when it does not belong to the task."""
+    name = str(name).lower()
+    if task == "actions":
+        return name if name in ACTIONS else None
+    wanted = {"players": "player", "ball": "volleyball"}[task]
+    return wanted if YOLO_NAMES.get(name) == wanted else None
+
+
+def remove_cross_split_duplicates(source: Path, target: Path) -> dict:
+    """Build a copy of a YOLO dataset in which no image appears in more than one split.
+
+    Train is kept whole; a valid image identical to a train image is dropped, and a test
+    image identical to a train or valid image is dropped, so scores on valid and test are
+    not inflated by pictures the model trained on. Files are hard-linked where possible.
+    """
+    if target.exists():
+        raise ValueError("Use a new folder for the cleaned dataset.")
+    if not (source / "data.yaml").is_file():
+        raise ValueError("Source dataset needs a data.yaml.")
+    target.mkdir(parents=True)
+
+    def place(src: Path, dst: Path) -> None:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copyfile(src, dst)
+
+    for item in source.iterdir():
+        if item.is_file():
+            place(item, target / item.name)
+    seen: set[str] = set()
+    record = {"source": str(source), "kept": {}, "removed": {}}
+    for split in SPLITS:
+        images = sorted((source / split / "images").glob("*")) if (source / split).is_dir() else []
+        kept, removed, added = 0, [], set()
+        if images:
+            (target / split / "images").mkdir(parents=True, exist_ok=True)
+            (target / split / "labels").mkdir(parents=True, exist_ok=True)
+        for image in images:
+            digest = hashlib.sha256(image.read_bytes()).hexdigest()
+            if digest in seen:
+                removed.append(image.name)
+                continue
+            added.add(digest)
+            label = source / split / "labels" / (image.stem + ".txt")
+            place(image, target / split / "images" / image.name)
+            if label.is_file():
+                place(label, target / split / "labels" / label.name)
+            kept += 1
+        seen |= added
+        if images:
+            record["kept"][split] = kept
+            record["removed"][split] = removed
+    (target / DEDUPLICATION_RECORD).write_text(json.dumps(record, indent=2) + "\n", "utf-8")
+    return {
+        "source": record["source"],
+        "kept": record["kept"],
+        "removed": {split: len(names) for split, names in record["removed"].items()},
+    }
 
 
 def resolve_dataset(dataset: Path, task: str, output: Path) -> tuple[Path, dict]:
-    """Write a dataset YAML with absolute paths; every class must mean the task's object."""
+    """Write a dataset YAML with absolute paths; every class must belong to the task."""
     source = yaml.safe_load((dataset / "data.yaml").read_text(encoding="utf-8"))
     names = source["names"]
     names = (
         dict(enumerate(names)) if isinstance(names, list) else {int(k): v for k, v in names.items()}
     )
-    wanted = CANONICAL_FOR_TASK[task]
-    unknown = [n for n in names.values() if YOLO_NAMES.get(str(n).lower()) != wanted]
+    unknown = [n for n in names.values() if canonical_class(task, n) is None]
     if unknown:
-        raise ValueError(f"Dataset classes {unknown} do not mean '{wanted}'; map or remove them.")
+        raise ValueError(
+            f"Dataset classes {unknown} do not belong to '{task}'; map or remove them."
+        )
     splits = {}
     for key, folder in (("train", "train"), ("val", "valid"), ("test", "test")):
         if (dataset / folder / "images").is_dir():
@@ -43,13 +110,19 @@ def resolve_dataset(dataset: Path, task: str, output: Path) -> tuple[Path, dict]
     path = output / "dataset.yaml"
     path.write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")
     roboflow = source.get("roboflow", {})
-    return path, {
+    info = {
         "folder": str(dataset),
         "classes": names,
         "roboflow_url": roboflow.get("url"),
         "roboflow_version": roboflow.get("version"),
         "license": roboflow.get("license"),
     }
+    cleaning = dataset / DEDUPLICATION_RECORD
+    if cleaning.is_file():
+        record = load_json(cleaning)
+        info["deduplicated_from"] = record.get("source")
+        info["duplicates_removed"] = {k: len(v) for k, v in record.get("removed", {}).items()}
+    return path, info
 
 
 def train_detector(
@@ -68,8 +141,8 @@ def train_detector(
     device: str = "0",
     dataset_source_sha256: str | None = None,
 ) -> dict:
-    if task not in CANONICAL_FOR_TASK:
-        raise ValueError("Training supports the players and ball tasks.")
+    if task not in ("players", "ball", "actions"):
+        raise ValueError("Training supports the players, ball and actions tasks.")
     if image_size < 32 or epochs < 1 or patience < 1 or batch < 1:
         raise ValueError("image_size, epochs, patience and batch must be positive.")
     if output.exists():
@@ -126,7 +199,6 @@ def train_detector(
             "best_epoch": int(float(best.get("epoch", 0))) if best else None,
             "validation": {k: float(v) for k, v in best.items() if k.startswith("metrics/")},
         }
-    canonical = CANONICAL_FOR_TASK[task]
     manifest = {
         "model_id": model_id,
         "task": task,
@@ -141,7 +213,9 @@ def train_detector(
         "sha256": file_sha256(checkpoint),
         "usage_decision": "permitted",
         "inference_permitted": True,
-        "class_map": {str(name): canonical for name in dataset_info["classes"].values()},
+        "class_map": {
+            str(name): canonical_class(task, name) for name in dataset_info["classes"].values()
+        },
         **({"volleyball_specific": True} if task == "ball" else {}),
         "training": {
             "started_at": started,

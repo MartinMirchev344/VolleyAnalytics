@@ -59,10 +59,16 @@ AP50, player recall by box height (far-court players are small), and the frames 
 the most errors; `--calibration` adds a second score with the court filter applied, and
 `--side near` limits that score to players on the near half (one team).
 
-`train` fine-tunes a licensed detector on a YOLO-format dataset (for example the
-VolleyVision ball dataset) and writes a new model folder whose manifest records the base
+`train` fine-tunes a licensed detector on a YOLO-format dataset (the VolleyVision ball,
+player or actions datasets) and writes a new model folder whose manifest records the base
 model, dataset version and source hash, settings and validation metrics. Trained models
-are never overwritten.
+are never overwritten. `dataset-dedupe` first copies a dataset so that no image appears in
+more than one split (otherwise validation and test scores are inflated); the manifest
+records what was removed.
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics dataset-dedupe --dataset data/datasets/<dataset> --output data/datasets/<dataset>-dedup
+```
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics train --dataset data/datasets/<dataset> --task ball --base-model-manifest data/models/<base>/model.json --output data/models/<new-model> --model-id "<name>" --image-size 640 --epochs 25 --device 0

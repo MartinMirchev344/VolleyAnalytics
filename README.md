@@ -50,7 +50,13 @@ labelled as estimates. See [database design](docs/database.md#statistics).
 
 Model quality is measured on frames from the match labelled by a person. `label-export`
 prepares frames pre-filled with model boxes and `label-studio` starts a local labelling
-tool; see [labelling](docs/setup.md#labelling-label-studio).
+tool; see [labelling](docs/setup.md#labelling-label-studio). For actions,
+`label-actions-export` cuts match stretches into clips on which a person marks each touch
+(serve, reception, set, attack, block, dig, freeball) on the video timeline.
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics label-actions-export --input <match.mp4> --permission-record <permission.json> --output data/labeling/actions-01 --clip 14:00-17:00 --clip 60:00-63:00
+```
 
 `evaluate` scores a player or ball model against labelled frames: a Label Studio export
 or a YOLO-format dataset such as a VolleyVision export. Players match by box overlap

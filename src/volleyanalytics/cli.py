@@ -117,6 +117,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     dedupe.add_argument("--dataset", type=Path, required=True, help="Source YOLO dataset folder")
     dedupe.add_argument("--output", type=Path, required=True, help="New folder for the copy")
+    clips = commands.add_parser(
+        "label-actions-export",
+        help="Cut match stretches into clips for marking touches in Label Studio",
+    )
+    clips.add_argument("--input", type=Path, required=True)
+    clips.add_argument("--permission-record", type=Path, required=True)
+    clips.add_argument("--output", type=Path, required=True, help="New batch folder")
+    clips.add_argument(
+        "--clip", action="append", required=True, help="Match time span such as 14:00-17:00"
+    )
     studio = commands.add_parser(
         "label-studio", help="Start the local Label Studio (localhost only, no telemetry)"
     )
@@ -199,6 +209,15 @@ def main(argv: list[str] | None = None) -> int:
             from volleyanalytics.labeling import start_label_studio
 
             return start_label_studio(args.port)
+        elif args.command == "label-actions-export":
+            from volleyanalytics.labeling import export_action_clips, parse_span
+
+            result = export_action_clips(
+                video=args.input,
+                permission=args.permission_record,
+                output=args.output,
+                spans=[parse_span(text) for text in args.clip],
+            )
         elif args.command == "label-export":
             from volleyanalytics.labeling import export_batch
 

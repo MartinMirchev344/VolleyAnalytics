@@ -6,15 +6,95 @@ import numpy as np
 import pytest
 
 from volleyanalytics.labeling import (
+    ACTION_LABELS,
     LABEL_CONFIG,
     LABELS,
+    action_label_config,
+    export_action_clips,
     export_batch,
     label_studio_env,
+    parse_clock,
+    parse_span,
     rectangle_result,
     start_label_studio,
     stratified_indices,
 )
 from volleyanalytics.video import file_sha256
+
+
+def _video_with_permission(tmp_path, frames=40, fps=10):
+    video = tmp_path / "match.avi"
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), fps, (320, 240))
+    for index in range(frames):  # Each frame's brightness encodes its index.
+        writer.write(np.full((240, 320, 3), index * 6, dtype=np.uint8))
+    writer.release()
+    permission = tmp_path / "permission.json"
+    permission.write_text(
+        json.dumps(
+            {
+                "recording_id": "match",
+                "sha256": file_sha256(video),
+                "owner": "test",
+                "permission_evidence": "fixture",
+                "allowed_uses": "tests",
+                "split": "development",
+                "processing_permitted": True,
+            }
+        )
+    )
+    return video, permission
+
+
+def test_clock_and_span_parsing():
+    assert parse_clock("75") == 75 and parse_clock("14:05") == 845
+    assert parse_clock("1:02:30.5") == 3750.5
+    assert parse_span("14:00-17:00") == (840, 1020)
+    for bad in ("14-05:x", "1:2:3:4", ""):
+        with pytest.raises(ValueError):
+            parse_clock(bad)
+    with pytest.raises(ValueError, match="end after"):
+        parse_span("17:00-14:00")
+
+
+def test_action_config_lists_the_touch_skills():
+    root = ET.fromstring(action_label_config(29.97))
+    assert [label.get("value") for label in root.iter("Label")] == list(ACTION_LABELS)
+    assert root.find("Video").get("frameRate") == "29.97"
+
+
+def test_action_clips_hold_exact_frames(tmp_path):
+    video, permission = _video_with_permission(tmp_path)
+    output = tmp_path / "actions-01"
+    summary = export_action_clips(
+        video=video, permission=permission, output=output, spans=[(2.5, 3.0), (0.5, 1.2)]
+    )
+    assert summary["clips"] == [
+        {"start_frame": 5, "end_frame": 12},
+        {"start_frame": 25, "end_frame": 30},
+    ]
+    tasks = json.loads((output / "tasks.json").read_text(encoding="utf-8"))
+    for task, (first, last) in zip(tasks, ((5, 12), (25, 30)), strict=True):
+        data = task["data"]
+        assert data["start_frame"] == first and data["fps"] == 10
+        name = data["video"].split("/")[-1]
+        assert data["video"] == f"/data/local-files/?d=actions-01/clips/{name}"
+        clip = cv2.VideoCapture(str(output / "clips" / name))
+        brightness = []
+        while True:
+            ok, frame = clip.read()
+            if not ok:
+                break
+            brightness.append(float(frame.mean()))
+        clip.release()
+        # Every clip frame is the match frame it claims to be (VP8 adds small noise).
+        assert len(brightness) == last - first
+        assert all(abs(b - (first + i) * 6) < 4 for i, b in enumerate(brightness))
+    with pytest.raises(ValueError, match="overlap"):
+        export_action_clips(
+            video=video, permission=permission, output=tmp_path / "x", spans=[(0, 2), (1, 3)]
+        )
+    with pytest.raises(ValueError, match="new batch"):
+        export_action_clips(video=video, permission=permission, output=output, spans=[(0, 1)])
 
 
 def test_sampling_is_spread_reproducible_and_in_range():

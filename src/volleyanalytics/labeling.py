@@ -31,6 +31,130 @@ LABEL_CONFIG = """<View>
 
 LABEL_STUDIO = Path(".tools/label-studio-venv/Scripts/label-studio.exe")
 
+# The touch skills of the stats model (fault is a referee call, not something seen on video).
+ACTION_LABELS = ("serve", "reception", "set", "attack", "block", "dig", "freeball")
+ACTION_COLOURS = ("#f2b632", "#0e7a84", "#6a4c93", "#d1495b", "#2e86ab", "#4f772d", "#8d99ae")
+
+
+def action_label_config(fps: float) -> str:
+    """Video timeline labelling: one short span per touch, at the moment of contact."""
+    labels = "\n".join(
+        f'    <Label value="{name}" background="{colour}"/>'
+        for name, colour in zip(ACTION_LABELS, ACTION_COLOURS, strict=True)
+    )
+    return f"""<View>
+  <Header value="Mark every touch by the near-side team: a short span over the moment of contact."/>
+  <Video name="video" value="$video" frameRate="{fps:g}" timelineHeight="200"/>
+  <TimelineLabels name="actions" toName="video">
+{labels}
+  </TimelineLabels>
+</View>
+"""
+
+
+def parse_clock(text: str) -> float:
+    """Seconds from '75', '14:05' or '1:02:30'."""
+    parts = text.strip().split(":")
+    if not 1 <= len(parts) <= 3 or any(not p.replace(".", "", 1).isdigit() for p in parts):
+        raise ValueError(f"Time {text!r} must look like 75, 14:05 or 1:02:30.")
+    seconds = 0.0
+    for part in parts:
+        seconds = seconds * 60 + float(part)
+    return seconds
+
+
+def parse_span(text: str) -> tuple[float, float]:
+    """A clip span such as '14:00-17:00'."""
+    start, sep, end = text.partition("-")
+    if not sep:
+        raise ValueError(f"Clip {text!r} must look like 14:00-17:00.")
+    first, last = parse_clock(start), parse_clock(end)
+    if last <= first:
+        raise ValueError(f"Clip {text!r} must end after it starts.")
+    return first, last
+
+
+def export_action_clips(
+    *, video: Path, permission: Path, output: Path, spans: list[tuple[float, float]]
+) -> dict:
+    """Cut match stretches into browser-playable clips with Label Studio timeline tasks.
+
+    Clips are WebM (VP8), which the project's OpenCV can write and browsers play. Each
+    task records the clip's first match frame, so a labelled clip frame n (1-based in
+    Label Studio) is match frame start_frame + n - 1.
+    """
+    source = require_video_permission(video, permission)
+    if not spans:
+        raise ValueError("Give at least one clip span.")
+    if output.exists():
+        raise ValueError("Use a new batch directory; earlier batches stay unchanged.")
+    info = inspect_video(video)
+    frames = []
+    for start, end in sorted(spans):
+        first, last = round(start * info.fps), min(round(end * info.fps), info.frame_count)
+        if first >= last:
+            raise ValueError(f"Clip {start}-{end} s lies outside the video.")
+        if frames and first < frames[-1][1]:
+            raise ValueError("Clip spans must not overlap.")
+        frames.append((first, last))
+    clips = output / "clips"
+    clips.mkdir(parents=True)
+    tasks, writer, current = [], None, None
+    capture = open_video(video)
+    try:
+        for index in range(frames[-1][1]):
+            # grab() decodes without converting, so skipping is cheap and indices stay exact.
+            if not capture.grab():
+                raise ValueError(f"Video ended early at frame {index}.")
+            span = next((s for s in frames if s[0] <= index < s[1]), None)
+            if span is None:
+                continue
+            if span != current:
+                if writer is not None:
+                    writer.release()
+                current = span
+                name = f"{source['recording_id']}_f{span[0]:07d}-{span[1]:07d}.webm"
+                writer = cv2.VideoWriter(
+                    str(clips / name),
+                    cv2.VideoWriter_fourcc(*"VP80"),
+                    info.fps,
+                    (info.width, info.height),
+                )
+                if not writer.isOpened():
+                    raise ValueError("OpenCV cannot write WebM (VP8) video on this machine.")
+                tasks.append(
+                    {
+                        "data": {
+                            "video": f"/data/local-files/?d={output.name}/clips/{name}",
+                            "recording_id": source["recording_id"],
+                            "start_frame": span[0],
+                            "end_frame": span[1],
+                            "start_sec": round(span[0] / info.fps, 3),
+                            "fps": info.fps,
+                        }
+                    }
+                )
+            ok, frame = capture.retrieve()
+            if not ok:
+                raise ValueError(f"Could not decode frame {index}.")
+            writer.write(frame)
+    finally:
+        if writer is not None:
+            writer.release()
+        capture.release()
+    (output / "tasks.json").write_text(json.dumps(tasks, indent=1) + "\n", encoding="utf-8")
+    (output / "label-config.xml").write_text(action_label_config(info.fps), encoding="utf-8")
+    summary = {
+        "created_at": datetime.now(UTC).isoformat(),
+        "recording_id": source["recording_id"],
+        "video_sha256": info.sha256,
+        "fps": info.fps,
+        "clips": [{"start_frame": a, "end_frame": b} for a, b in frames],
+        "labels": list(ACTION_LABELS),
+    }
+    (output / "batch.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    return summary
+
 
 def label_studio_env(base: dict[str, str], data_root: Path) -> dict[str, str]:
     """Environment for a local-only Label Studio with frames served from data/labeling.

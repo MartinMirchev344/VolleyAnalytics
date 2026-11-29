@@ -95,6 +95,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     evaluate.add_argument("--net-tolerance-m", type=float, default=0.5)
     evaluate.add_argument("--device", default="cpu", help="cpu or CUDA device index (e.g. 0)")
+    actions = commands.add_parser(
+        "evaluate-actions", help="Score an action model against touches marked on match clips"
+    )
+    source = actions.add_mutually_exclusive_group(required=True)
+    source.add_argument("--labels", type=Path, help="Label Studio export of the marked clips")
+    source.add_argument("--detections", type=Path, help="Saved detections to score again")
+    actions.add_argument("--input", type=Path, help="Match video (with --labels)")
+    actions.add_argument("--permission-record", type=Path)
+    actions.add_argument("--model-manifest", type=Path)
+    actions.add_argument(
+        "--calibration",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("COURT_JSON", "SPAN"),
+        help="Court calibration and the match span it is valid for, e.g. 0:00-51:50",
+    )
+    actions.add_argument("--side", choices=("near", "far"), default="near")
+    actions.add_argument("--net-tolerance-m", type=float, default=0.5)
+    actions.add_argument("--image-size", type=int, default=640)
+    actions.add_argument("--min-confidence", type=float, default=0.25)
+    actions.add_argument("--min-frames", type=int, default=1)
+    actions.add_argument("--max-gap", type=int, default=2, help="Frames")
+    actions.add_argument(
+        "--serve-absorbs-sec", type=float, default=0.0, help="Drop spikes this close to a serve"
+    )
+    actions.add_argument("--tolerance-sec", type=float, default=0.5)
+    actions.add_argument("--output", type=Path, required=True, help="New JSON report path")
+    actions.add_argument("--device", default="cpu", help="cpu or CUDA device index (e.g. 0)")
     train = commands.add_parser(
         "train", help="Fine-tune a licensed detector on a YOLO dataset (writes a model manifest)"
     )
@@ -183,6 +212,45 @@ def main(argv: list[str] | None = None) -> int:
                 split=args.split,
                 device=args.device,
             )
+        elif args.command == "evaluate-actions":
+            from volleyanalytics.actions import EventRules, evaluate_actions
+            from volleyanalytics.labeling import parse_span
+
+            rules = EventRules(
+                min_confidence=args.min_confidence,
+                min_frames=args.min_frames,
+                max_gap=args.max_gap,
+                serve_absorbs_sec=args.serve_absorbs_sec,
+            )
+            options = {}
+            if args.labels:
+                needed = (args.input, args.permission_record, args.model_manifest)
+                if None in needed or not args.calibration:
+                    raise ValueError(
+                        "--labels needs --input, --permission-record, --model-manifest "
+                        "and at least one --calibration."
+                    )
+                options = {
+                    "video": args.input,
+                    "permission": args.permission_record,
+                    "model_manifest": args.model_manifest,
+                    "calibrations": [
+                        (Path(path), *parse_span(span)) for path, span in args.calibration
+                    ],
+                    "side": args.side,
+                    "net_tolerance_m": args.net_tolerance_m,
+                    "image_size": args.image_size,
+                    "device": args.device,
+                }
+            result = evaluate_actions(
+                output=args.output,
+                rules=rules,
+                tolerance_sec=args.tolerance_sec,
+                labels=args.labels,
+                detections=args.detections,
+                **options,
+            )
+            result = {k: result[k] for k in ("model_id", "overall", "by_class", "confusions")}
         elif args.command == "train":
             from volleyanalytics.training import train_detector
 

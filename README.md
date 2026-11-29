@@ -58,6 +58,20 @@ tool; see [labelling](docs/setup.md#labelling-label-studio). For actions,
 .\.venv\Scripts\python.exe -m volleyanalytics label-actions-export --input <match.mp4> --permission-record <permission.json> --output data/labeling/actions-01 --clip 14:00-17:00 --clip 60:00-63:00
 ```
 
+`evaluate-actions` runs an action model on every frame of the marked clips, keeps
+detections on one half of the court (each clip uses the calibration valid for its time),
+joins detections of one class on neighbouring frames into events, and matches them to
+the marks within a time tolerance. Reception, dig and freeball count as the model's
+"defense", attack as "spike". The report gives precision and recall per class, which
+skills were mistaken for which, and the time of every miss and false event. Detections
+are saved beside the report, so `--detections` scores them again under other clean-up
+rules (`--min-confidence`, `--min-frames`, `--max-gap`, `--serve-absorbs-sec`) without
+running the model.
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics evaluate-actions --labels data/labeling/actions-01/export.json --input <match.mp4> --permission-record <permission.json> --model-manifest data/models/<actions-model>/model.json --calibration <court-a.json> 0:00-51:50 --calibration <court-b.json> 52:20-3:00:00 --device 0 --output outputs/eval/actions.json
+```
+
 `evaluate` scores a player or ball model against labelled frames: a Label Studio export
 or a YOLO-format dataset such as a VolleyVision export. Players match by box overlap
 (IoU ≥ 0.5) and the ball by centre distance. The JSON report gives precision, recall,

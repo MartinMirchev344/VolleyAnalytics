@@ -72,6 +72,17 @@ running the model.
 .\.venv\Scripts\python.exe -m volleyanalytics evaluate-actions --labels data/labeling/actions-01/export.json --input <match.mp4> --permission-record <permission.json> --model-manifest data/models/<actions-model>/model.json --calibration <court-a.json> 0:00-51:50 --calibration <court-b.json> 52:20-3:00:00 --device 0 --output outputs/eval/actions.json
 ```
 
+Ball gating drops actions the ball never reaches: a player jumping or crouching between
+rallies looks like a touch to the action model. `clip-balls` runs a ball model over the
+same clips once; `--balls` with `--ball-margin` then keeps an event only if a moving ball
+(balls lying still and one-frame hits are ignored) comes within that many player-box
+heights of the player during the event, give or take `--ball-window-sec`.
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics clip-balls --labels data/labeling/actions-01/export.json --input <match.mp4> --permission-record <permission.json> --model-manifest data/models/<ball-model>/model.json --image-size 960 --device 0 --output outputs/eval/actions-01-balls.json
+.\.venv\Scripts\python.exe -m volleyanalytics evaluate-actions --detections outputs/eval/actions-detections.json --balls outputs/eval/actions-01-balls.json --ball-margin 0.25 --min-confidence 0.55 --min-frames 3 --max-gap 8 --serve-absorbs-sec 1.5 --output outputs/eval/actions-gated.json
+```
+
 `evaluate` scores a player or ball model against labelled frames: a Label Studio export
 or a YOLO-format dataset such as a VolleyVision export. Players match by box overlap
 (IoU ≥ 0.5) and the ball by centre distance. The JSON report gives precision, recall,

@@ -95,6 +95,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     evaluate.add_argument("--net-tolerance-m", type=float, default=0.5)
     evaluate.add_argument("--device", default="cpu", help="cpu or CUDA device index (e.g. 0)")
+    balls = commands.add_parser(
+        "clip-balls", help="Find the ball on every frame of marked clips (for action scoring)"
+    )
+    balls.add_argument("--labels", type=Path, required=True, help="Label Studio export")
+    balls.add_argument("--input", type=Path, required=True)
+    balls.add_argument("--permission-record", type=Path, required=True)
+    balls.add_argument("--model-manifest", type=Path, required=True)
+    balls.add_argument("--image-size", type=int, default=960)
+    balls.add_argument("--output", type=Path, required=True, help="New JSON file")
+    balls.add_argument("--device", default="cpu", help="cpu or CUDA device index (e.g. 0)")
     actions = commands.add_parser(
         "evaluate-actions", help="Score an action model against touches marked on match clips"
     )
@@ -121,6 +131,14 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_argument(
         "--serve-absorbs-sec", type=float, default=0.0, help="Drop spikes this close to a serve"
     )
+    actions.add_argument("--balls", type=Path, help="Ball detections from clip-balls")
+    actions.add_argument(
+        "--ball-margin",
+        type=float,
+        help="Keep actions only when a moving ball comes this many box heights near",
+    )
+    actions.add_argument("--ball-window-sec", type=float, default=0.2)
+    actions.add_argument("--ball-min-confidence", type=float, default=0.3)
     actions.add_argument("--tolerance-sec", type=float, default=0.5)
     actions.add_argument("--output", type=Path, required=True, help="New JSON report path")
     actions.add_argument("--device", default="cpu", help="cpu or CUDA device index (e.g. 0)")
@@ -212,6 +230,28 @@ def main(argv: list[str] | None = None) -> int:
                 split=args.split,
                 device=args.device,
             )
+        elif args.command == "clip-balls":
+            from volleyanalytics.actions import detect_clip_balls, load_action_marks
+
+            if args.output.exists():
+                raise ValueError("Use a new output path; earlier files stay unchanged.")
+            clips = load_action_marks(args.labels)
+            if not clips:
+                raise ValueError("No marked clips in the export yet.")
+            found = detect_clip_balls(
+                clips=clips,
+                video=args.input,
+                permission=args.permission_record,
+                model_manifest=args.model_manifest,
+                image_size=args.image_size,
+                device=args.device,
+            )
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(found) + "\n", encoding="utf-8")
+            result = {
+                "model_id": found["model_id"],
+                "balls_per_clip": [len(c["balls"]) for c in found["clips"]],
+            }
         elif args.command == "evaluate-actions":
             from volleyanalytics.actions import EventRules, evaluate_actions
             from volleyanalytics.labeling import parse_span
@@ -221,6 +261,9 @@ def main(argv: list[str] | None = None) -> int:
                 min_frames=args.min_frames,
                 max_gap=args.max_gap,
                 serve_absorbs_sec=args.serve_absorbs_sec,
+                ball_margin=args.ball_margin,
+                ball_window_sec=args.ball_window_sec,
+                ball_min_confidence=args.ball_min_confidence,
             )
             options = {}
             if args.labels:
@@ -248,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
                 tolerance_sec=args.tolerance_sec,
                 labels=args.labels,
                 detections=args.detections,
+                balls=args.balls,
                 **options,
             )
             result = {k: result[k] for k in ("model_id", "overall", "by_class", "confusions")}

@@ -9,6 +9,7 @@ from volleyanalytics.actions import (
     evaluate_actions,
     group_events,
     load_action_marks,
+    moving_balls,
     score_actions,
 )
 
@@ -169,3 +170,32 @@ def test_each_clip_needs_exactly_one_calibration():
         _calibration_for(clip, [(one, 0, 200), (two, 60, 120)], fps=30)
     with pytest.raises(ValueError):
         EventRules(min_confidence=0)
+
+
+def _ball(frame, x, y, score=0.8):
+    return {"frame_index": frame, "centre": [x, y], "score": score}
+
+
+def test_only_a_moving_ball_counts():
+    flight = [_ball(f, 100 + 20 * f, 300) for f in range(30)]  # crosses the frame
+    spare = [_ball(f, 900, 700) for f in range(30)]  # lies still by the bench
+    lone = [_ball(12, 50, 50)]  # one stray hit
+    faint = [_ball(5, 500, 100, score=0.1)]
+    moving = moving_balls(flight + spare + lone + faint, min_confidence=0.3, fps=30)
+    assert all(points == [(100 + 20 * f, 300)] for f, points in moving.items())
+    assert sorted(moving) == list(range(30))
+
+
+def test_ball_gate_keeps_actions_the_ball_reaches():
+    detections = [
+        *[{**_det(f, "set"), "bbox": [400, 200, 460, 360]} for f in (50, 51, 52)],
+        *[{**_det(f, "set"), "bbox": [1000, 200, 1060, 360]} for f in (90, 91, 92)],
+    ]
+    # The ball flies to the first player's hands at frame 52, then away from the second.
+    balls = [_ball(f, 430 + 10 * (f - 52), 190 - 5 * abs(f - 52)) for f in range(40, 100)]
+    gated = EventRules(ball_margin=0.25, ball_window_sec=0.1)
+    events = group_events(detections, gated, fps=30, balls=balls)
+    assert [e["start_frame"] for e in events] == [50]
+    assert len(group_events(detections, EventRules(), fps=30)) == 2
+    with pytest.raises(ValueError, match="ball detections"):
+        group_events(detections, gated, fps=30)

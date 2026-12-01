@@ -174,6 +174,45 @@ def build_parser() -> argparse.ArgumentParser:
     clips.add_argument(
         "--clip", action="append", required=True, help="Match time span such as 14:00-17:00"
     )
+    layout = commands.add_parser(
+        "scoreboard-layout", help="Record where the scoreboard and its panels are"
+    )
+    layout.add_argument("--input", type=Path, required=True)
+    layout.add_argument("--permission-record", type=Path, required=True)
+    layout.add_argument("--frame-index", type=int, required=True, help="Reference frame")
+    layout.add_argument("--board", required=True, help="Board box x,y,w,h in pixels")
+    layout.add_argument(
+        "--panel",
+        nargs=2,
+        action="append",
+        required=True,
+        metavar=("NAME", "BOX"),
+        help="home, guest or sets, with x,y,w,h relative to the board",
+    )
+    layout.add_argument("--author", required=True)
+    layout.add_argument("--output", type=Path, required=True)
+    board_sample = commands.add_parser(
+        "scoreboard-sample", help="Find the scoreboard on sampled frames and save the crops"
+    )
+    board_sample.add_argument("--input", type=Path, required=True)
+    board_sample.add_argument("--permission-record", type=Path, required=True)
+    board_sample.add_argument("--layout", type=Path, required=True)
+    board_sample.add_argument("--every-sec", type=float, default=0.5)
+    board_sample.add_argument("--output", type=Path, required=True, help="New .npz file")
+    board_labels = commands.add_parser(
+        "scoreboard-label-export", help="Export board images for typing the score shown"
+    )
+    board_labels.add_argument("--samples", type=Path, required=True)
+    board_labels.add_argument("--output", type=Path, required=True, help="New batch folder")
+    board_labels.add_argument("--count", type=int, default=60)
+    board_labels.add_argument("--seed", type=int, default=1)
+    board_read = commands.add_parser(
+        "scoreboard-read", help="Read the score through the match from labelled board samples"
+    )
+    board_read.add_argument("--samples", type=Path, required=True)
+    board_read.add_argument("--labels", type=Path, required=True, help="Label Studio export")
+    board_read.add_argument("--folds", type=int, default=5)
+    board_read.add_argument("--output", type=Path, required=True, help="New JSON report path")
     studio = commands.add_parser(
         "label-studio", help="Start the local Label Studio (localhost only, no telemetry)"
     )
@@ -317,6 +356,43 @@ def main(argv: list[str] | None = None) -> int:
             from volleyanalytics.training import remove_cross_split_duplicates
 
             result = remove_cross_split_duplicates(args.dataset, args.output)
+        elif args.command == "scoreboard-layout":
+            from volleyanalytics.scoreboard import create_layout, parse_box
+
+            panels = dict((name, parse_box(box)) for name, box in args.panel)
+            if len(panels) != len(args.panel):
+                raise ValueError("Give each panel once.")
+            result = create_layout(
+                video=args.input,
+                permission=args.permission_record,
+                frame_index=args.frame_index,
+                board=parse_box(args.board),
+                panels=panels,
+                author=args.author,
+                output=args.output,
+            )
+        elif args.command == "scoreboard-sample":
+            from volleyanalytics.scoreboard import sample_scoreboard
+
+            result = sample_scoreboard(
+                video=args.input,
+                permission=args.permission_record,
+                layout_path=args.layout,
+                output=args.output,
+                every_sec=args.every_sec,
+            )
+        elif args.command == "scoreboard-label-export":
+            from volleyanalytics.scoreboard import export_score_labels
+
+            result = export_score_labels(
+                samples=args.samples, output=args.output, count=args.count, seed=args.seed
+            )
+        elif args.command == "scoreboard-read":
+            from volleyanalytics.scoreboard import read_scoreboard
+
+            result = read_scoreboard(
+                samples=args.samples, labels=args.labels, output=args.output, folds=args.folds
+            )
         elif args.command == "label-studio":
             from volleyanalytics.labeling import start_label_studio
 

@@ -127,6 +127,26 @@ are preserved in exports. The MP4 uses nominal FPS; it is a visual preview, not 
 replacement for the source timestamps on variable-rate video. Excluded detections
 remain in exports; uncertain boundary detections stay visible in yellow.
 
+The scoreboard reader follows the score on the hall's LED board through the match.
+`scoreboard-layout` records where the board and its home, guest and sets panels are in
+one reference frame (and saves a preview image to check the boxes). `scoreboard-sample`
+finds the board every half second, so a camera bump does not lose it, and stores the
+crops. `scoreboard-label-export` picks moments for a person to type the score shown in
+Label Studio (a few dozen are enough). `scoreboard-read` learns the board's digit shapes
+from those labels and decodes the whole match under the scoring rules: a score stays up
+at least a few seconds, changes by one point at a time, and resets to 0:0 only around a
+change of sets. The report lists every point with its time and winner, corrections the
+rules cannot explain, and set results; when the scorer clears the board without showing
+the winning point, the sets panel tells who won it and that point is marked as inferred.
+Accuracy on held-out labelled moments is measured by cross-validation first.
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics scoreboard-layout --input <match.mp4> --permission-record <permission.json> --frame-index 1800 --board 622,186,94,58 --panel home 11,20,19,12 --panel guest 67,16,19,13 --panel sets 37,34,21,12 --author reviewer --output data/matches/<match>/scoreboard-v1.json
+.\.venv\Scripts\python.exe -m volleyanalytics scoreboard-sample --input <match.mp4> --permission-record <permission.json> --layout data/matches/<match>/scoreboard-v1.json --output outputs/scoreboard/samples-v1.npz
+.\.venv\Scripts\python.exe -m volleyanalytics scoreboard-label-export --samples outputs/scoreboard/samples-v1.npz --output data/labeling/score-01 --count 60
+.\.venv\Scripts\python.exe -m volleyanalytics scoreboard-read --samples outputs/scoreboard/samples-v1.npz --labels data/labeling/score-01/export.json --output outputs/scoreboard/read-v1.json
+```
+
 ## Checks
 
 ```powershell

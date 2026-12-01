@@ -205,7 +205,7 @@ def test_reader_recovers_every_point_from_a_few_labels(tmp_path):
     export.write_text(json.dumps(tasks))
     assert len(load_score_labels(export)) == 40  # the unreadable moment is left out
 
-    summary = read_scoreboard(samples=samples, labels=export, output=tmp_path / "r.json", folds=4)
+    summary = read_scoreboard(samples=samples, labels=[export], output=tmp_path / "r.json", folds=4)
     # Points held out of training are read correctly. (The sets panel can only show
     # digits some fold has seen; with this few labels one fold never saw a home set.)
     fields = summary["cross_validation"]["per_field"]
@@ -222,8 +222,17 @@ def test_reader_recovers_every_point_from_a_few_labels(tmp_path):
     assert report["sets"][0]["final"] == list(
         truth[[i for i, s in enumerate(truth) if s[2:] != (0, 0)][0]][:2]
     )
+    # A second batch goes to scores without a label, one moment in each.
+    batch = export_score_labels(
+        samples=samples, output=tmp_path / "score-02", count=10, reading=tmp_path / "r.json"
+    )
+    assert batch["reading"] == str(tmp_path / "r.json")
+    tasks = json.loads((tmp_path / "score-02" / "tasks.json").read_text(encoding="utf-8"))
+    chosen = [t["data"]["sample"] for t in tasks]
+    assert len({sequence[i] for i in chosen}) == 10
+    assert not {sequence[i] for i in chosen} & {sequence[i] for i in picked}
     with pytest.raises(ValueError, match="new report"):
-        read_scoreboard(samples=samples, labels=export, output=tmp_path / "r.json")
+        read_scoreboard(samples=samples, labels=[export], output=tmp_path / "r.json")
 
 
 def test_a_winning_point_the_board_never_showed_is_inferred():

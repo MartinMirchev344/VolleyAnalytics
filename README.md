@@ -138,13 +138,18 @@ at least a few seconds, changes by one point at a time, and resets to 0:0 only a
 change of sets. The report lists every point with its time and winner, corrections the
 rules cannot explain, and set results; when the scorer clears the board without showing
 the winning point, the sets panel tells who won it and that point is marked as inferred.
-Accuracy on held-out labelled moments is measured by cross-validation first.
+Accuracy on held-out labelled moments is measured by cross-validation first. A further
+batch made with `--reading` takes one moment in each score that has no label yet,
+starting with scores whose digits are seldom labelled; `scoreboard-read` then takes
+every batch's export.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics scoreboard-layout --input <match.mp4> --permission-record <permission.json> --frame-index 1800 --board 622,186,94,58 --panel home 11,20,19,12 --panel guest 67,16,19,13 --panel sets 37,34,21,12 --author reviewer --output data/matches/<match>/scoreboard-v1.json
 .\.venv\Scripts\python.exe -m volleyanalytics scoreboard-sample --input <match.mp4> --permission-record <permission.json> --layout data/matches/<match>/scoreboard-v1.json --output outputs/scoreboard/samples-v1.npz
 .\.venv\Scripts\python.exe -m volleyanalytics scoreboard-label-export --samples outputs/scoreboard/samples-v1.npz --output data/labeling/score-01 --count 60
 .\.venv\Scripts\python.exe -m volleyanalytics scoreboard-read --samples outputs/scoreboard/samples-v1.npz --labels data/labeling/score-01/export.json --output outputs/scoreboard/read-v1.json
+.\.venv\Scripts\python.exe -m volleyanalytics scoreboard-label-export --samples outputs/scoreboard/samples-v1.npz --reading outputs/scoreboard/read-v1.json --output data/labeling/score-02 --count 40
+.\.venv\Scripts\python.exe -m volleyanalytics scoreboard-read --samples outputs/scoreboard/samples-v1.npz --labels data/labeling/score-01/export.json data/labeling/score-02/export.json --output outputs/scoreboard/read-v2.json
 ```
 
 ## Checks

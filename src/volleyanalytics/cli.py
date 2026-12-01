@@ -206,11 +206,18 @@ def build_parser() -> argparse.ArgumentParser:
     board_labels.add_argument("--output", type=Path, required=True, help="New batch folder")
     board_labels.add_argument("--count", type=int, default=60)
     board_labels.add_argument("--seed", type=int, default=1)
+    board_labels.add_argument(
+        "--reading",
+        type=Path,
+        help="scoreboard-read report: pick scores not labelled yet, rarest digits first",
+    )
     board_read = commands.add_parser(
         "scoreboard-read", help="Read the score through the match from labelled board samples"
     )
     board_read.add_argument("--samples", type=Path, required=True)
-    board_read.add_argument("--labels", type=Path, required=True, help="Label Studio export")
+    board_read.add_argument(
+        "--labels", type=Path, nargs="+", required=True, help="Label Studio exports"
+    )
     board_read.add_argument("--folds", type=int, default=5)
     board_read.add_argument("--output", type=Path, required=True, help="New JSON report path")
     studio = commands.add_parser(
@@ -385,7 +392,11 @@ def main(argv: list[str] | None = None) -> int:
             from volleyanalytics.scoreboard import export_score_labels
 
             result = export_score_labels(
-                samples=args.samples, output=args.output, count=args.count, seed=args.seed
+                samples=args.samples,
+                output=args.output,
+                count=args.count,
+                seed=args.seed,
+                reading=args.reading,
             )
         elif args.command == "scoreboard-read":
             from volleyanalytics.scoreboard import read_scoreboard

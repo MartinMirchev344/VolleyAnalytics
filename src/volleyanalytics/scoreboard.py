@@ -193,13 +193,51 @@ def load_samples(path: Path) -> tuple[dict, dict]:
     return arrays, meta
 
 
-def export_score_labels(
-    *, samples: Path, output: Path, count: int = 60, seed: int = 1, scale: int = 6
-) -> dict:
-    """Enlarged board images at `count` moments spread over the match, for Label Studio.
+def _unlabelled_scores(reading: Path, frames: np.ndarray, usable: list[int]) -> list[int]:
+    """One moment in each score of a reading that has no label yet, rarest digits first.
 
-    Moments are only taken where the board is visible for two seconds either side, so
-    the labelled score is the one the board shows around that frame.
+    Digit shapes are learned from labels, so scores whose digits are seldom labelled
+    are where another label teaches the reader most.
+    """
+    report = json.loads(reading.read_text(encoding="utf-8"))
+    labelled = load_score_labels(*(Path(p) for p in report["labels"]))
+    seen: dict[tuple, int] = {}
+    for values in labelled.values():
+        for name in FIELDS:
+            for digit in str(values[name]):
+                seen[(name, digit)] = seen.get((name, digit), 0) + 1
+    starts = [int(np.searchsorted(frames, s["frame"])) for s in report["states"]]
+    open_set = set(usable)
+    candidates = []
+    for k, start in enumerate(starts):
+        end = starts[k + 1] if k + 1 < len(starts) else len(frames)
+        inside = [i for i in range(start, end) if i in open_set]
+        if not inside or any(start <= i < end for i in labelled):
+            continue
+        state = report["states"][k]
+        rarity = min(seen.get((f, d), 0) for f in POINT_FIELDS for d in str(state[f]))
+        candidates.append((rarity, end - start, inside[len(inside) // 2]))
+    # Rarest digits first; among equals, scores that stayed up longest (surest reading).
+    candidates.sort(key=lambda c: (c[0], -c[1]))
+    return [i for _, _, i in candidates]
+
+
+def export_score_labels(
+    *,
+    samples: Path,
+    output: Path,
+    count: int = 60,
+    seed: int = 1,
+    scale: int = 6,
+    reading: Path | None = None,
+) -> dict:
+    """Enlarged board images at `count` moments, for Label Studio.
+
+    Without `reading` the moments are spread over the match. With a `scoreboard-read`
+    report, each moment is in a different score that has no label yet, preferring
+    scores whose digits are seldom labelled. Moments are only taken where the board is
+    visible for two seconds either side, so the labelled score is the one the board
+    shows around that frame.
     """
     if output.exists():
         raise ValueError("Use a new batch directory; earlier batches stay unchanged.")
@@ -209,11 +247,16 @@ def export_score_labels(
     usable = [
         i for i in range(margin, len(found) - margin) if found[i - margin : i + margin + 1].all()
     ]
+    if reading is not None:
+        usable = _unlabelled_scores(reading, arrays["frames"], usable)
     if count < 1 or len(usable) < count:
         raise ValueError(f"Only {len(usable)} usable moments for {count} labels.")
-    rng = np.random.default_rng(seed)
-    edges = np.linspace(0, len(usable), count + 1).round().astype(int)
-    picks = [usable[int(rng.integers(edges[k], edges[k + 1]))] for k in range(count)]
+    if reading is not None:
+        picks = sorted(usable[:count])
+    else:
+        rng = np.random.default_rng(seed)
+        edges = np.linspace(0, len(usable), count + 1).round().astype(int)
+        picks = [usable[int(rng.integers(edges[k], edges[k + 1]))] for k in range(count)]
     images = output / "images"
     images.mkdir(parents=True)
     tasks = []
@@ -242,7 +285,7 @@ def export_score_labels(
         "samples": str(samples),
         "video_sha256": meta["video_sha256"],
         "moments": len(tasks),
-        "seed": seed,
+        **({"reading": str(reading)} if reading else {"seed": seed}),
     }
     (output / "batch.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return summary
@@ -266,15 +309,18 @@ SHIFT_PX = 1  # how far a panel may sit from where the board was found
 BLANK_CONTRAST = 0.4  # an unlit panel has under this share of a lit one's contrast
 
 
-def load_score_labels(export_path: Path) -> dict[int, dict]:
-    """Labelled score per sample index from a Label Studio export.
+def load_score_labels(*exports: Path) -> dict[int, dict]:
+    """Labelled score per sample index from one or more Label Studio exports.
 
     Moments marked "cannot read", or missing any of the four numbers, are left out.
     """
-    tasks = json.loads(export_path.read_text(encoding="utf-8"))
-    if not isinstance(tasks, list):
-        raise ValueError("Expected a Label Studio JSON export (a list of tasks).")
-    labels = {}
+    tasks = []
+    for export_path in exports:
+        batch = json.loads(export_path.read_text(encoding="utf-8"))
+        if not isinstance(batch, list):
+            raise ValueError("Expected a Label Studio JSON export (a list of tasks).")
+        tasks += batch
+    labels: dict[int, dict] = {}
     for task in tasks:
         annotations = [a for a in task.get("annotations", []) if not a.get("was_cancelled")]
         if not annotations:
@@ -292,7 +338,10 @@ def load_score_labels(export_path: Path) -> dict[int, dict]:
             0 <= values[f] <= MAX_SETS for f in SET_FIELDS
         ):
             raise ValueError(f"Implausible score {values} in the export.")
-        labels[int(task["data"]["sample"])] = values
+        sample = int(task["data"]["sample"])
+        if labels.get(sample, values) != values:
+            raise ValueError(f"Sample {sample} is labelled {labels[sample]} and {values}.")
+        labels[sample] = values
     return labels
 
 
@@ -709,7 +758,7 @@ def score_timeline(states: list[tuple], frames: np.ndarray, fps: float) -> dict:
     return {"points": points, "other_changes": other, "sets": sets}
 
 
-def read_scoreboard(*, samples: Path, labels: Path, output: Path, folds: int = 5) -> dict:
+def read_scoreboard(*, samples: Path, labels: list[Path], output: Path, folds: int = 5) -> dict:
     """Read the score through the match; writes a JSON report to `output`.
 
     Accuracy is measured first by cross-validation: the labelled moments are split into
@@ -720,7 +769,7 @@ def read_scoreboard(*, samples: Path, labels: Path, output: Path, folds: int = 5
         raise ValueError("Use a new report path; earlier reports stay unchanged.")
     arrays, meta = load_samples(samples)
     layout = ScoreboardLayout(**meta["layout"])
-    labelled = load_score_labels(labels)
+    labelled = load_score_labels(*labels)
     if len(labelled) < 10:
         raise ValueError(f"Only {len(labelled)} readable labelled moments; label at least 10.")
     valid = arrays["match"] >= BOARD_MATCH
@@ -749,7 +798,7 @@ def read_scoreboard(*, samples: Path, labels: Path, output: Path, folds: int = 5
     report = {
         "created_at": datetime.now(UTC).isoformat(),
         "samples": str(samples),
-        "labels": str(labels),
+        "labels": [str(path) for path in labels],
         "video_sha256": meta["video_sha256"],
         "cross_validation": {"folds": folds, **cross},
         "fit_to_labels": _agreement(states, labelled, ids),

@@ -1,0 +1,154 @@
+"""Name each touch by its place in the rally (reception, dig) using the scoreboard.
+
+The action models see reception, dig and freeball all as "defense" and often take a
+forearm reception for a set. The rally gives the order: the team that won the last
+point serves, so in a rally the other team serves, the near team's first touch is a
+reception, and later defensive touches are digs.
+
+The scoreboard changes a few seconds after each rally, so the time between two
+changes holds exactly one rally; its server is the winner of the earlier point.
+"""
+
+from collections import Counter
+
+TEAMS = ("home", "guest")
+CLASS_TO_SKILL = {"serve": "serve", "set": "set", "spike": "attack", "block": "block"}
+# A reception comes this long before the set that follows it (median of marked rallies).
+RECEPTION_LEAD_SEC = 1.5
+# A set this soon after the first touch shows that first touch was the reception.
+RECEPTION_TO_SET_SEC = 2.5
+
+
+def rallies_from_scoreboard(report: dict) -> list[dict]:
+    """Rally windows between score changes, with server and winner where known.
+
+    A window's server is the winner of the point that opened it. After a correction or
+    a new set the server is unknown. Frames are match frames.
+    """
+    changes = [
+        {"frame": p["frame"], "winner": p["winner"], "set": p["set"]} for p in report["points"]
+    ]
+    changes += [
+        {"frame": o["frame"], "winner": None, "set": o["set"]} for o in report["other_changes"]
+    ]
+    changes.sort(key=lambda c: c["frame"])
+    rallies = []
+    for before, after in zip(changes, changes[1:], strict=False):
+        if after["frame"] == before["frame"]:
+            continue  # a set's last point and the reset can share a frame
+        server = before["winner"] if before["set"] == after["set"] else None
+        rallies.append(
+            {
+                "start_frame": before["frame"],
+                "end_frame": after["frame"],
+                "set": after["set"],
+                "server": server,
+                "winner": after["winner"],
+            }
+        )
+    return rallies
+
+
+def _window(rallies: list[dict], frame: int) -> dict | None:
+    for rally in rallies:
+        if rally["start_frame"] <= frame < rally["end_frame"]:
+            return rally
+    return None
+
+
+def near_team(rallies: list[dict], serve_frames: list[int]) -> dict:
+    """Which team plays on the near side: the one serving where near serves were seen."""
+    votes = Counter(
+        rally["server"]
+        for frame in serve_frames
+        if (rally := _window(rallies, frame)) and rally["server"]
+    )
+    if not votes:
+        raise ValueError("No near-side serve falls in a rally with a known server.")
+    team, count = votes.most_common(1)[0]
+    return {"team": team, "serves": sum(votes.values()), "agreeing": count}
+
+
+def order_touches(events: list[dict], rallies: list[dict], near: str, fps: float) -> list[dict]:
+    """Near-side events with a `skill` each; a few are dropped and a few added.
+
+    In a rally the opponent serves: near "serves" are dropped; the first defensive
+    touch or set is the reception, unless it is a set that goes straight into an
+    attack, in which case the missed reception is added (`inferred`) before it.
+    In a rally the near team serves: only the last serve before the next touch is
+    kept (players bounce the ball before serving). Other defensive touches are digs.
+    Events outside every rally window keep the skill of their class.
+    """
+    if near not in TEAMS:
+        raise ValueError(f"near must be one of {TEAMS}.")
+    lead, follow = round(RECEPTION_LEAD_SEC * fps), round(RECEPTION_TO_SET_SEC * fps)
+    by_rally: dict[int, list[dict]] = {}
+    outside = []
+    for event in sorted(events, key=lambda e: e["start_frame"]):
+        rally = _window(rallies, event["start_frame"])
+        if rally is None:
+            outside.append({**event, "skill": CLASS_TO_SKILL.get(event["class"], "dig")})
+        else:
+            by_rally.setdefault(id(rally), []).append(event)
+    ordered = list(outside)
+    for rally in rallies:
+        touches = by_rally.get(id(rally), [])
+        if not touches:
+            continue
+        serving = rally["server"]
+        if serving is None:
+            serving = near if any(e["class"] == "serve" for e in touches) else "other"
+        if serving == near:
+            touches = _last_serve(touches)
+        else:
+            touches = [e for e in touches if e["class"] != "serve"]
+        labelled = [{**e, "skill": CLASS_TO_SKILL.get(e["class"], "dig")} for e in touches]
+        if serving != near:
+            labelled = _reception_first(labelled, lead, follow)
+        ordered += [{**e, "rally_server": rally["server"]} for e in labelled]
+    return sorted(ordered, key=lambda e: e["start_frame"])
+
+
+def _last_serve(touches: list[dict]) -> list[dict]:
+    """Keep the last of the serves that come before any touch following the first serve."""
+    serves = [e for e in touches if e["class"] == "serve"]
+    if not serves:
+        return touches
+    first = serves[0]["start_frame"]
+    after = next(
+        (e["start_frame"] for e in touches if e["class"] != "serve" and e["start_frame"] > first),
+        None,
+    )
+    keep = [e for e in serves if after is None or e["start_frame"] < after][-1]
+    return [e for e in touches if e["class"] != "serve" or e is keep]
+
+
+def _reception_first(touches: list[dict], lead: int, follow: int) -> list[dict]:
+    first = next((e for e in touches if e["class"] in ("defense", "set")), None)
+    if first is None:
+        return touches
+    if first["class"] == "defense":
+        first["skill"] = "reception"
+        return touches
+    later = [e for e in touches if e["start_frame"] > first["start_frame"]]
+    next_set = next((e for e in later if e["class"] == "set"), None)
+    next_attack = next((e for e in later if e["class"] == "spike"), None)
+    if (
+        next_set is not None
+        and next_set["start_frame"] - first["start_frame"] <= follow
+        and (next_attack is None or next_set["start_frame"] < next_attack["start_frame"])
+    ):
+        first["skill"] = "reception"  # a forearm pass the model took for a set
+        return touches
+    start = first["start_frame"] - lead
+    inferred = {
+        "class": "defense",
+        "skill": "reception",
+        "inferred": True,
+        "start_frame": start,
+        "end_frame": start,
+        "peak_frame": start,
+        "peak_score": 0.0,
+        "frames": 0,
+    }
+    return sorted([*touches, inferred], key=lambda e: e["start_frame"])

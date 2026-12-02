@@ -21,6 +21,7 @@ import numpy as np
 from volleyanalytics.calibration import CourtCalibration
 from volleyanalytics.labeling import ACTION_LABELS
 from volleyanalytics.provenance import require_model_permission, require_video_permission
+from volleyanalytics.touches import near_team, order_touches, rallies_from_scoreboard
 from volleyanalytics.video import inspect_video, open_video
 
 MODEL_CLASSES = ("serve", "set", "spike", "block", "defense")
@@ -216,11 +217,18 @@ def group_events(
     return sorted(events, key=lambda e: e["start_frame"])
 
 
+def _same_kind(event: dict, mark: dict) -> bool:
+    """Same skill when touch order named the event, otherwise the same model class."""
+    if "skill" in event:
+        return event["skill"] == mark["skill"]
+    return SKILL_TO_CLASS[mark["skill"]] == event["class"]
+
+
 def match_events(events: list[dict], marks: list[dict], tolerance: int) -> list[tuple]:
     """One-to-one matches (event index, mark index), strongest events first.
 
-    An event matches a mark of the same model class when it overlaps the mark widened
-    by `tolerance` frames on each side; the nearest such mark wins.
+    An event matches a mark of the same kind (see `_same_kind`) when it overlaps the
+    mark widened by `tolerance` frames on each side; the nearest such mark wins.
     """
     taken: set[int] = set()
     pairs = []
@@ -230,7 +238,7 @@ def match_events(events: list[dict], marks: list[dict], tolerance: int) -> list[
             mi
             for mi, mark in enumerate(marks)
             if mi not in taken
-            and SKILL_TO_CLASS[mark["skill"]] == event["class"]
+            and _same_kind(event, mark)
             and event["start_frame"] <= mark["end_frame"] + tolerance
             and event["end_frame"] >= mark["start_frame"] - tolerance
         ]
@@ -260,8 +268,18 @@ def _rates(found: int, events: int, marks: int) -> dict:
     }
 
 
-def score_actions(clips: list[dict], rules: EventRules, tolerance_sec: float) -> dict:
-    """Score saved detections (clips from `detect_actions`) against their marks."""
+def score_actions(
+    clips: list[dict],
+    rules: EventRules,
+    tolerance_sec: float,
+    rallies: list[dict] | None = None,
+    near: str | None = None,
+) -> dict:
+    """Score saved detections (clips from `detect_actions`) against their marks.
+
+    With `rallies` (from the scoreboard) and the `near` team, touches are named by
+    their order in the rally and matched to marks by skill.
+    """
     if tolerance_sec < 0:
         raise ValueError("tolerance_sec must not be negative.")
     matched_classes, event_classes, mark_classes = [], [], []
@@ -270,6 +288,8 @@ def score_actions(clips: list[dict], rules: EventRules, tolerance_sec: float) ->
     for clip in clips:
         fps = clip["fps"]
         events = group_events(clip["detections"], rules, fps, clip.get("balls"))
+        if rallies is not None:
+            events = order_touches(events, rallies, near, fps)
         marks = clip["marks"]
         pairs = match_events(events, marks, round(tolerance_sec * fps))
         hit_events = {e for e, _ in pairs}
@@ -284,7 +304,7 @@ def score_actions(clips: list[dict], rules: EventRules, tolerance_sec: float) ->
                 by_skill[mark["skill"]][1] += 1
                 continue
             nearby = [
-                e["class"]
+                e.get("skill", e["class"])
                 for ei, e in enumerate(events)
                 if ei not in hit_events
                 and e["start_frame"] <= mark["end_frame"] + widen
@@ -503,6 +523,7 @@ def evaluate_actions(
     labels: Path | None = None,
     detections: Path | None = None,
     balls: Path | None = None,
+    scoreboard: Path | None = None,
     **detect_options,
 ) -> dict:
     """Score an action model on marked clips; writes `output` (a new JSON report).
@@ -510,6 +531,8 @@ def evaluate_actions(
     Give `labels` (a Label Studio export) to run the model, which also writes the
     detections beside the report, or `detections` (a saved file) to score it again.
     Ball gating needs `balls`, a file from `detect_clip_balls` for the same clips.
+    With `scoreboard` (a `scoreboard-read` report) touches are named by their order
+    in the rally (reception, dig) and scored by skill.
     """
     if (labels is None) == (detections is None):
         raise ValueError("Give either the marked clips (labels) or saved detections.")
@@ -541,9 +564,23 @@ def evaluate_actions(
             if key not in spans:
                 raise ValueError(f"No ball detections for the clip at frame {key[0]}.")
             clip["balls"] = spans[key]
+    rallies, order = None, None
+    if scoreboard is not None:
+        reading = json.loads(scoreboard.read_text(encoding="utf-8"))
+        if reading["video_sha256"] != run["video_sha256"]:
+            raise ValueError("The scoreboard reading comes from a different video.")
+        rallies = rallies_from_scoreboard(reading)
+        serves = [
+            e["start_frame"]
+            for clip in run["clips"]
+            for e in group_events(clip["detections"], rules, clip["fps"], clip.get("balls"))
+            if e["class"] == "serve"
+        ]
+        order = {"scoreboard": str(scoreboard), **near_team(rallies, serves)}
     report = {
         "created_at": datetime.now(UTC).isoformat(),
         "detections": str(saved),
+        "touch_order": order,
         "balls": str(balls) if balls else None,
         "ball_model_id": found["model_id"] if balls else None,
         "model_id": run["model_id"],
@@ -558,7 +595,9 @@ def evaluate_actions(
             }
             for c in run["clips"]
         ],
-        **score_actions(run["clips"], rules, tolerance_sec),
+        **score_actions(
+            run["clips"], rules, tolerance_sec, rallies, order["team"] if order else None
+        ),
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

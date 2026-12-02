@@ -127,6 +127,31 @@ def test_scoring_counts_matches_misses_and_false_events():
     assert strict["recall_by_skill"]["reception"]["found"] == 0
 
 
+def test_touch_order_scores_by_skill():
+    # The opponent (home) serves this rally, so the near team's first defensive touch
+    # is a reception and the next a dig; each must match a mark of its own skill.
+    clip = {
+        "fps": 30.0,
+        "marks": [
+            {"skill": "reception", "start_frame": 100, "end_frame": 104},
+            {"skill": "dig", "start_frame": 400, "end_frame": 405},
+        ],
+        "detections": [
+            *[_det(f, "defense") for f in (100, 101)],
+            *[_det(f, "defense") for f in (402, 403)],
+        ],
+    }
+    rallies = [{"start_frame": 0, "end_frame": 900, "server": "home", "winner": "home"}]
+    report = score_actions([clip], EventRules(), 0.5, rallies=rallies, near="guest")
+    assert report["recall_by_skill"]["reception"]["found"] == 1
+    assert report["recall_by_skill"]["dig"]["found"] == 1
+    # Named the other way round (the near team served), neither matches.
+    served = [{**rallies[0], "server": "guest"}]
+    report = score_actions([clip], EventRules(), 0.5, rallies=served, near="guest")
+    assert report["overall"]["matched"] == 1  # only the dig
+    assert report["confusions"] == {"reception seen as dig": 1}
+
+
 def test_saved_detections_can_be_scored_again(tmp_path):
     saved = tmp_path / "v5-detections.json"
     saved.write_text(

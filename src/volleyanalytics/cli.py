@@ -139,6 +139,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     actions.add_argument("--ball-window-sec", type=float, default=0.2)
     actions.add_argument("--ball-min-confidence", type=float, default=0.3)
+    actions.add_argument(
+        "--scoreboard",
+        type=Path,
+        help="scoreboard-read report: name touches by rally order (reception, dig)",
+    )
     actions.add_argument("--tolerance-sec", type=float, default=0.5)
     actions.add_argument("--output", type=Path, required=True, help="New JSON report path")
     actions.add_argument("--device", default="cpu", help="cpu or CUDA device index (e.g. 0)")
@@ -338,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
                 labels=args.labels,
                 detections=args.detections,
                 balls=args.balls,
+                scoreboard=args.scoreboard,
                 **options,
             )
             result = {k: result[k] for k in ("model_id", "overall", "by_class", "confusions")}

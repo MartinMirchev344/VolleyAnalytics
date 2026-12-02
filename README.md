@@ -78,9 +78,20 @@ same clips once; `--balls` with `--ball-margin` then keeps an event only if a mo
 (balls lying still and one-frame hits are ignored) comes within that many player-box
 heights of the player during the event, give or take `--ball-window-sec`.
 
+`--scoreboard` (a `scoreboard-read` report) names each touch by its place in the
+rally and scores by skill. The scoreboard changes after every rally, so each gap
+between two changes holds one rally, served by the winner of the earlier point; the
+near team is the one serving where near-side serves are seen. In a rally the
+opponent serves, near "serves" are dropped and the first touch is the reception
+(the models often take a forearm reception for a set; when the first set goes
+straight into an attack, the missed reception is added about 1.5 s before it).
+Later defensive touches are digs. In a rally the near team serves, only the last
+serve before the first touch is kept.
+
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics clip-balls --labels data/labeling/actions-01/export.json --input <match.mp4> --permission-record <permission.json> --model-manifest data/models/<ball-model>/model.json --image-size 960 --device 0 --output outputs/eval/actions-01-balls.json
 .\.venv\Scripts\python.exe -m volleyanalytics evaluate-actions --detections outputs/eval/actions-detections.json --balls outputs/eval/actions-01-balls.json --ball-margin 0.25 --min-confidence 0.55 --min-frames 3 --max-gap 8 --serve-absorbs-sec 1.5 --output outputs/eval/actions-gated.json
+.\.venv\Scripts\python.exe -m volleyanalytics evaluate-actions --detections outputs/eval/actions-detections.json --balls outputs/eval/actions-01-balls.json --ball-margin 0.25 --ball-min-confidence 0.5 --min-confidence 0.55 --min-frames 3 --max-gap 8 --serve-absorbs-sec 1.5 --scoreboard outputs/scoreboard/read-v1.json --output outputs/eval/actions-ordered.json
 ```
 
 `evaluate` scores a player or ball model against labelled frames: a Label Studio export

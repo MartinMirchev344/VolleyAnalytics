@@ -355,27 +355,6 @@ def panel_images(boards: np.ndarray, box: list[int], size: tuple[int, int]) -> n
     return out
 
 
-def best_offset(examples: list[tuple[np.ndarray, int]], width: int, default: int) -> int:
-    """Cell position where crops of one digit agree most and different digits differ most."""
-    digits = sorted({d for _, d in examples})
-    if len(digits) < 2:
-        return default
-    best, best_x = -1.0, default
-    for x in range(examples[0][0].shape[1] - width + 1):
-        groups = [
-            np.stack([img[:, x : x + width] for img, e in examples if e == d]) for d in digits
-        ]
-        means = [g.mean(axis=0) for g in groups]
-        overall = np.mean(means, axis=0)
-        between = sum(
-            len(g) * ((m - overall) ** 2).sum() for g, m in zip(groups, means, strict=True)
-        )
-        within = sum(((g - m) ** 2).sum() for g, m in zip(groups, means, strict=True)) + 1e-6
-        if between / within > best:
-            best, best_x = between / within, x
-    return best_x
-
-
 @dataclass
 class DigitModel:
     """Digit shapes and cell positions for one kind of panel (points or sets)."""
@@ -423,7 +402,17 @@ def learn_model(
             examples.setdefault(cell, []).append((image, digit))
     span = images.shape[2] - width
     defaults = {"single": span // 2, "tens": 0, "units": span, "left": 0, "right": span}
-    cells = {c: best_offset(pairs, width, defaults[c]) for c, pairs in examples.items()}
+    # Two digits sit against the panel's edges, so their cells start there; a single
+    # digit starts centred on where its lit pixels are (boards centre it or align it
+    # right).
+    cells = {c: defaults[c] for c in examples}
+    if "single" in examples:
+        lit = np.clip(
+            np.mean([image for image, _ in examples["single"]], axis=0) - background, 0, None
+        )
+        column = lit.sum(axis=0)
+        centre = float((column * np.arange(len(column))).sum() / max(column.sum(), 1e-6))
+        cells["single"] = int(np.clip(round(centre - width / 2), 0, span))
 
     def shapes(skip: str | None = None) -> dict[int, np.ndarray]:
         patches: dict[int, list] = {}
@@ -442,13 +431,16 @@ def learn_model(
             usable = [(image, d) for image, d in pairs if d in others]
             if not usable:
                 continue
+            near = [
+                x for x in range(start[cell] - reach, start[cell] + reach + 1) if 0 <= x <= span
+            ]
             errors = [
                 sum(((image[:, x : x + width] - others[d]) ** 2).sum() for image, d in usable)
-                for x in range(max(0, start[cell] - reach), min(span, start[cell] + reach) + 1)
+                for x in near
             ]
             # Each cell only moves a little: a cell could otherwise slide onto another
             # cell's digit (the guest sets digit is "0" all match, for example).
-            cells[cell] = max(0, start[cell] - reach) + int(np.argmin(errors))
+            cells[cell] = near[int(np.argmin(errors))]
     digits = shapes()
     for cell, default in defaults.items():
         cells.setdefault(cell, default)

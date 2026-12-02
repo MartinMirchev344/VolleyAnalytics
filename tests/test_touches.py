@@ -3,6 +3,8 @@ import pytest
 from volleyanalytics.touches import near_team, order_touches, rallies_from_scoreboard
 
 FPS = 30.0
+# The test report has guest near in both sets (only the touch naming is under test).
+BOTH_SETS = {1: "guest", 2: "guest"}
 
 
 def _report():
@@ -36,9 +38,15 @@ def test_rallies_lie_between_score_changes_and_the_last_winner_serves():
     ]
 
 
-def test_the_near_team_is_the_one_serving_when_near_serves_are_seen():
+def test_the_near_team_is_the_one_serving_when_near_serves_are_seen_in_each_set():
     rallies = rallies_from_scoreboard(_report())
-    assert near_team(rallies, [2100, 4100, 1100]) == {"team": "guest", "serves": 3, "agreeing": 2}
+    # Set 1: two of three near serves fall where guest serves; set 2 has none of its
+    # own, and teams change ends after a set, so home plays near there.
+    assert near_team(rallies, [2100, 1100, 2900]) == {
+        "by_set": {1: "guest", 2: "home"},
+        "votes": {1: {"serves": 3, "agreeing": 2}},
+    }
+    assert near_team(rallies, [4100])["by_set"] == {1: "home", 2: "guest"}
     with pytest.raises(ValueError, match="known server"):
         near_team(rallies, [3500, 9000])
 
@@ -64,7 +72,7 @@ def test_touches_are_named_by_their_place_in_the_rally():
         _event("spike", 4730),
         _event("set", 9000),  # outside every rally
     ]
-    named = order_touches(events, rallies, "guest", FPS)
+    named = order_touches(events, rallies, BOTH_SETS, FPS)
     assert [(e["start_frame"], e["skill"]) for e in named] == [
         (1300, "reception"),
         (1345, "set"),
@@ -80,12 +88,12 @@ def test_touches_are_named_by_their_place_in_the_rally():
     ]
     inferred = [e for e in named if e.get("inferred")]
     assert [e["start_frame"] for e in inferred] == [4655]
-    with pytest.raises(ValueError, match="near must be"):
-        order_touches(events, rallies, "near", FPS)
+    with pytest.raises(ValueError, match="near teams must be"):
+        order_touches(events, rallies, {1: "near"}, FPS)
 
 
 def test_a_false_touch_before_the_serve_does_not_remove_the_serve():
     rallies = rallies_from_scoreboard(_report())
     events = [_event("set", 2050), _event("serve", 2100), _event("serve", 2400)]
-    named = order_touches(events, rallies, "guest", FPS)
+    named = order_touches(events, rallies, BOTH_SETS, FPS)
     assert [(e["start_frame"], e["skill"]) for e in named] == [(2050, "set"), (2400, "serve")]

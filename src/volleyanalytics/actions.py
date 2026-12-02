@@ -273,11 +273,11 @@ def score_actions(
     rules: EventRules,
     tolerance_sec: float,
     rallies: list[dict] | None = None,
-    near: str | None = None,
+    near: dict[int, str] | None = None,
 ) -> dict:
     """Score saved detections (clips from `detect_actions`) against their marks.
 
-    With `rallies` (from the scoreboard) and the `near` team, touches are named by
+    With `rallies` (from the scoreboard) and the `near` team of each set, touches are named by
     their order in the rally and matched to marks by skill.
     """
     if tolerance_sec < 0:
@@ -596,7 +596,7 @@ def evaluate_actions(
             for c in run["clips"]
         ],
         **score_actions(
-            run["clips"], rules, tolerance_sec, rallies, order["team"] if order else None
+            run["clips"], rules, tolerance_sec, rallies, order["by_set"] if order else None
         ),
     }
     output.parent.mkdir(parents=True, exist_ok=True)

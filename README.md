@@ -81,7 +81,8 @@ heights of the player during the event, give or take `--ball-window-sec`.
 `--scoreboard` (a `scoreboard-read` report) names each touch by its place in the
 rally and scores by skill. The scoreboard changes after every rally, so each gap
 between two changes holds one rally, served by the winner of the earlier point; the
-near team is the one serving where near-side serves are seen. In a rally the
+near team of each set is the one serving where near-side serves are seen (teams change
+ends after every set, so a set with none takes the other team). In a rally the
 opponent serves, near "serves" are dropped and the first touch is the reception
 (the models often take a forearm reception for a set; when the first set goes
 straight into an attack, the missed reception is added about 1.5 s before it).

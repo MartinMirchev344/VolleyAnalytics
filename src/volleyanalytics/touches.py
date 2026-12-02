@@ -7,6 +7,7 @@ reception, and later defensive touches are digs.
 
 The scoreboard changes a few seconds after each rally, so the time between two
 changes holds exactly one rally; its server is the winner of the earlier point.
+Teams change ends after every set, so the near team is found per set.
 """
 
 from collections import Counter
@@ -56,21 +57,45 @@ def _window(rallies: list[dict], frame: int) -> dict | None:
     return None
 
 
+def _other(team: str) -> str:
+    return TEAMS[1 - TEAMS.index(team)]
+
+
 def near_team(rallies: list[dict], serve_frames: list[int]) -> dict:
-    """Which team plays on the near side: the one serving where near serves were seen."""
-    votes = Counter(
-        rally["server"]
-        for frame in serve_frames
-        if (rally := _window(rallies, frame)) and rally["server"]
-    )
+    """Which team plays on the near side in each set.
+
+    In a set it is the team serving where near serves were seen. Teams change ends
+    after every set, so a set with no such serve gets the team opposite the nearest
+    set that has one (two sets away, the same team). Returns `by_set` (set number to
+    team) and per-set `votes`.
+    """
+    votes: dict[int, Counter] = {}
+    for frame in serve_frames:
+        if (rally := _window(rallies, frame)) and rally["server"]:
+            votes.setdefault(rally["set"], Counter())[rally["server"]] += 1
     if not votes:
         raise ValueError("No near-side serve falls in a rally with a known server.")
-    team, count = votes.most_common(1)[0]
-    return {"team": team, "serves": sum(votes.values()), "agreeing": count}
+    seen = {s: count.most_common(1)[0][0] for s, count in votes.items()}
+    by_set = {}
+    for number in sorted({r["set"] for r in rallies} | set(seen)):
+        nearest = min(seen, key=lambda s: (abs(s - number), s))
+        team = seen[nearest]
+        by_set[number] = team if (number - nearest) % 2 == 0 else _other(team)
+    return {
+        "by_set": by_set,
+        "votes": {
+            s: {"serves": sum(c.values()), "agreeing": c[seen[s]]} for s, c in sorted(votes.items())
+        },
+    }
 
 
-def order_touches(events: list[dict], rallies: list[dict], near: str, fps: float) -> list[dict]:
+def order_touches(
+    events: list[dict], rallies: list[dict], near: dict[int, str], fps: float
+) -> list[dict]:
     """Near-side events with a `skill` each; a few are dropped and a few added.
+
+    `near` names the near team in each set (`near_team`'s `by_set`); rallies of a set
+    it does not name keep their class skills.
 
     In a rally the opponent serves: near "serves" are dropped; the first defensive
     touch or set is the reception, unless it is a set that goes straight into an
@@ -79,14 +104,14 @@ def order_touches(events: list[dict], rallies: list[dict], near: str, fps: float
     kept (players bounce the ball before serving). Other defensive touches are digs.
     Events outside every rally window keep the skill of their class.
     """
-    if near not in TEAMS:
-        raise ValueError(f"near must be one of {TEAMS}.")
+    if any(team not in TEAMS for team in near.values()):
+        raise ValueError(f"near teams must be one of {TEAMS}.")
     lead, follow = round(RECEPTION_LEAD_SEC * fps), round(RECEPTION_TO_SET_SEC * fps)
     by_rally: dict[int, list[dict]] = {}
     outside = []
     for event in sorted(events, key=lambda e: e["start_frame"]):
         rally = _window(rallies, event["start_frame"])
-        if rally is None:
+        if rally is None or rally["set"] not in near:
             outside.append({**event, "skill": CLASS_TO_SKILL.get(event["class"], "dig")})
         else:
             by_rally.setdefault(id(rally), []).append(event)
@@ -95,15 +120,16 @@ def order_touches(events: list[dict], rallies: list[dict], near: str, fps: float
         touches = by_rally.get(id(rally), [])
         if not touches:
             continue
+        team = near[rally["set"]]
         serving = rally["server"]
         if serving is None:
-            serving = near if any(e["class"] == "serve" for e in touches) else "other"
-        if serving == near:
+            serving = team if any(e["class"] == "serve" for e in touches) else "other"
+        if serving == team:
             touches = _last_serve(touches)
         else:
             touches = [e for e in touches if e["class"] != "serve"]
         labelled = [{**e, "skill": CLASS_TO_SKILL.get(e["class"], "dig")} for e in touches]
-        if serving != near:
+        if serving != team:
             labelled = _reception_first(labelled, lead, follow)
         ordered += [{**e, "rally_server": rally["server"]} for e in labelled]
     return sorted(ordered, key=lambda e: e["start_frame"])

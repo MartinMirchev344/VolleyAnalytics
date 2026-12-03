@@ -1,0 +1,342 @@
+"""A whole match's rallies and touches, estimated by the models, for the box score.
+
+Rallies come from the scoreboard reading: one per point, numbered within its set, won
+by the team that gained the point and served by the winner of the set's previous
+point. A correction takes the corrected point back. The action and ball models run
+over every rally on the near half of the court, so touches are recorded for the team
+playing near in each set; the far team gets rallies (points) but no touches.
+
+Grades are left neutral except where the rally outcome decides them: when the near
+team wins the rally, its last touch is a kill (attack), a block point or an ace
+(serve). Players are not identified, so every touch is unattributed.
+"""
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from volleyanalytics.actions import (
+    EventRules,
+    _calibration_for,
+    _clock,
+    detect_actions,
+    detect_clip_balls,
+    group_events,
+)
+from volleyanalytics.touches import near_team, order_touches
+from volleyanalytics.video import inspect_video
+
+# A rally window ends at the score change and starts at the previous one, but never
+# earlier than this (set breaks and timeouts hold no play).
+MAX_RALLY_SEC = 45.0
+SIDE = {"home": "home", "guest": "away"}
+NEUTRAL = {
+    "serve": "in_play",
+    "reception": "ok",
+    "set": "good",
+    "attack": "in_play",
+    "block": "touch",
+    "dig": "good",
+    "freeball": "good",
+}
+WINNING = {"serve": "ace", "attack": "kill", "block": "point"}
+
+
+def match_rallies(reading: dict, fps: float, max_rally_sec: float = MAX_RALLY_SEC) -> list[dict]:
+    """One rally per point on the scoreboard, after corrections.
+
+    Each rally has set, number, start_frame, end_frame, server and winner (scoreboard
+    teams). Its window starts at the previous score change (or the set's reset), at most
+    `max_rally_sec` before the point.
+    """
+    changes = [{**p, "kind": "point"} for p in reading["points"]]
+    changes += reading["other_changes"]
+    changes.sort(key=lambda c: (c["frame"], c["kind"] != "point"))
+    points: list[dict] = []
+    starts: dict[int, int] = {}  # set -> frame of its reset
+    for change in changes:
+        if change["kind"] == "point":
+            points.append(change)
+        elif change["kind"] == "reset":
+            starts[change["set"] + 1] = change["frame"]
+        elif change["kind"] == "correction":
+            taken = [t for t in (0, 1) if change["score"][t] < change["from"][t]]
+            team = ("home", "guest")[taken[0]] if taken else None
+            for point in reversed(points):
+                if point["set"] == change["set"] and point["winner"] == team:
+                    points.remove(point)
+                    break
+    cap = round(max_rally_sec * fps)
+    rallies = []
+    for point in points:
+        same_set = [r for r in rallies if r["set"] == point["set"]]
+        before = same_set[-1]["end_frame"] if same_set else starts.get(point["set"], 0)
+        rallies.append(
+            {
+                "set": point["set"],
+                "number": len(same_set) + 1,
+                "start_frame": max(before, point["frame"] - cap, 0),
+                "end_frame": point["frame"],
+                "server": same_set[-1]["winner"] if same_set else None,
+                "winner": point["winner"],
+            }
+        )
+    return rallies
+
+
+def detection_spans(
+    rallies: list[dict], calibrations: list[tuple[Path, float, float]], fps: float
+) -> list[dict]:
+    """Stretches of match frames to run the models on: rally windows, joined where they
+    touch and cut where a calibration ends. Frames no calibration covers are skipped."""
+    spans: list[list[int]] = []
+    for rally in sorted(rallies, key=lambda r: r["start_frame"]):
+        if spans and rally["start_frame"] <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], rally["end_frame"])
+        else:
+            spans.append([rally["start_frame"], rally["end_frame"]])
+    clips = []
+    for start, end in spans:
+        for _, first, last in calibrations:
+            lo, hi = max(start, round(first * fps)), min(end, int(last * fps))
+            if lo < hi:
+                clips.append({"recording_id": None, "start_frame": lo, "end_frame": hi})
+    for clip in clips:
+        _calibration_for(clip, calibrations, fps)  # exactly one calibration each
+    return sorted(clips, key=lambda c: c["start_frame"])
+
+
+def detect_match(
+    *,
+    scoreboard: Path,
+    video: Path,
+    permission: Path,
+    actions_manifest: Path,
+    ball_manifest: Path,
+    calibrations: list[tuple[Path, float, float]],
+    output: Path,
+    ball_image_size: int = 960,
+    device: str = "cpu",
+) -> dict:
+    """Run the action model (near side) and the ball model over every rally.
+
+    Writes `output` (action detections) and `output`-balls beside it, in the formats
+    `evaluate-actions` reads.
+    """
+    balls_output = output.with_name(output.stem + "-balls.json")
+    if output.exists() or balls_output.exists():
+        raise ValueError("Use new output paths; earlier detections stay unchanged.")
+    reading = json.loads(scoreboard.read_text(encoding="utf-8"))
+    info = inspect_video(video)
+    if reading["video_sha256"] != info.sha256:
+        raise ValueError("The scoreboard reading comes from a different video.")
+    spans = detection_spans(match_rallies(reading, info.fps), calibrations, info.fps)
+    for span in spans:
+        span["fps"] = info.fps
+    run = detect_actions(
+        clips=[dict(s) for s in spans],
+        video=video,
+        permission=permission,
+        model_manifest=actions_manifest,
+        calibrations=calibrations,
+        device=device,
+    )
+    for clip in run["clips"]:
+        clip["marks"] = []
+    run["scoreboard"] = str(scoreboard)
+    balls = detect_clip_balls(
+        clips=[dict(s) for s in spans],
+        video=video,
+        permission=permission,
+        model_manifest=ball_manifest,
+        image_size=ball_image_size,
+        device=device,
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(run) + "\n", encoding="utf-8")
+    balls_output.write_text(json.dumps(balls) + "\n", encoding="utf-8")
+    return {
+        "spans": len(spans),
+        "frames": sum(s["end_frame"] - s["start_frame"] for s in spans),
+        "detections": sum(len(c["detections"]) for c in run["clips"]),
+        "balls": sum(len(c["balls"]) for c in balls["clips"]),
+        "output": str(output),
+        "balls_output": str(balls_output),
+    }
+
+
+def match_touches(
+    rallies: list[dict], clips: list[dict], rules: EventRules
+) -> tuple[list[dict], dict]:
+    """Near-side touches named by their place in the rally, each tied to its rally.
+
+    `clips` are detection clips with their `balls` attached. Returns the touches (with
+    rally index, side, skill, grade, frame and confidence) and the near-team finding.
+    """
+    if not clips:
+        raise ValueError("No detection clips.")
+    fps = clips[0]["fps"]
+    events = []
+    for clip in clips:
+        events += group_events(clip["detections"], rules, fps, clip.get("balls"))
+    near = near_team(rallies, [e["start_frame"] for e in events if e["class"] == "serve"])
+    named = order_touches(events, rallies, near["by_set"], fps)
+    touches = []
+    for event in named:
+        index = next(
+            (
+                i
+                for i, r in enumerate(rallies)
+                if r["start_frame"] <= event["start_frame"] < r["end_frame"]
+            ),
+            None,
+        )
+        if index is None:
+            continue
+        team = near["by_set"].get(rallies[index]["set"])
+        if team is None:
+            continue
+        touches.append(
+            {
+                "rally": index,
+                "team": team,
+                "skill": event["skill"],
+                "grade": NEUTRAL[event["skill"]],
+                "frame": event.get("peak_frame", event["start_frame"]),
+                "confidence": None if event.get("inferred") else event["peak_score"],
+                "inferred": bool(event.get("inferred")),
+            }
+        )
+    for index, rally in enumerate(rallies):
+        own = [t for t in touches if t["rally"] == index]
+        if own and own[-1]["team"] == rally["winner"] and own[-1]["skill"] in WINNING:
+            own[-1]["grade"] = WINNING[own[-1]["skill"]]
+    return touches, near
+
+
+def build_box_score_records(
+    *, scoreboard: Path, detections: Path, balls: Path, rules: EventRules
+) -> dict:
+    """Rallies and touches for a match from saved readings and detections (no database)."""
+    reading = json.loads(scoreboard.read_text(encoding="utf-8"))
+    run = json.loads(detections.read_text(encoding="utf-8"))
+    found = json.loads(balls.read_text(encoding="utf-8"))
+    if not reading["video_sha256"] == run["video_sha256"] == found["video_sha256"]:
+        raise ValueError("The scoreboard, detections and balls come from different videos.")
+    spans = {(c["start_frame"], c["end_frame"]): c["balls"] for c in found["clips"]}
+    for clip in run["clips"]:
+        clip["balls"] = spans[(clip["start_frame"], clip["end_frame"])]
+    fps = run["clips"][0]["fps"]
+    rallies = match_rallies(reading, fps)
+    touches, near = match_touches(rallies, run["clips"], rules)
+    return {
+        "video_sha256": reading["video_sha256"],
+        "fps": fps,
+        "rallies": rallies,
+        "touches": touches,
+        "near": near,
+        "sources": {
+            "scoreboard": str(scoreboard),
+            "detections": str(detections),
+            "balls": str(balls),
+            "action_model": run["model_id"],
+            "ball_model": found["model_id"],
+        },
+    }
+
+
+def import_box_score(
+    session: Session, records: dict, *, home_team: str, away_team: str, competition: str | None
+) -> dict:
+    """Store a new match with the model's rallies and touches (all unreviewed)."""
+    from volleyanalytics.models import Match, Rally, Team, Touch, Video
+
+    def team(name: str) -> Team:
+        found = session.scalar(select(Team).where(Team.name == name))
+        if found is None:
+            found = Team(name=name)
+            session.add(found)
+            session.flush()
+        return found
+
+    match = Match(
+        home_team_id=team(home_team).id,
+        away_team_id=team(away_team).id,
+        competition=competition,
+    )
+    session.add(match)
+    session.flush()
+    video = session.scalar(select(Video).where(Video.sha256 == records["video_sha256"]))
+    if video is not None:
+        if video.match_id not in (None, match.id):
+            raise ValueError("The video already belongs to another match.")
+        video.match_id = match.id
+    fps = records["fps"]
+    stored = []
+    for rally in records["rallies"]:
+        row = Rally(
+            match_id=match.id,
+            video_id=video.id if video else None,
+            set_number=rally["set"],
+            rally_number=rally["number"],
+            serving_side=SIDE[rally["server"]] if rally["server"] else None,
+            winning_side=SIDE[rally["winner"]],
+            start_sec=rally["start_frame"] / fps,
+            end_sec=rally["end_frame"] / fps,
+            source="scoreboard",
+        )
+        session.add(row)
+        stored.append(row)
+    session.flush()
+    sequence: dict[int, int] = {}
+    for touch in records["touches"]:
+        sequence[touch["rally"]] = sequence.get(touch["rally"], 0) + 1
+        session.add(
+            Touch(
+                match_id=match.id,
+                rally_id=stored[touch["rally"]].id,
+                sequence=sequence[touch["rally"]],
+                side=SIDE[touch["team"]],
+                skill=touch["skill"],
+                grade=touch["grade"],
+                video_sec=touch["frame"] / fps,
+                source="model",
+                confidence=touch["confidence"],
+            )
+        )
+    session.flush()
+    return {
+        "match_id": str(match.id),
+        "video_registered": video is not None,
+        "rallies": len(stored),
+        "touches": len(records["touches"]),
+        "near_team_by_set": {str(k): v for k, v in records["near"]["by_set"].items()},
+        "created_at": datetime.now(UTC).isoformat(),
+    }
+
+
+def summary(records: dict) -> dict:
+    """Counts by set and skill, for a check before importing."""
+    by_set: dict[int, dict] = {}
+    for rally in records["rallies"]:
+        entry = by_set.setdefault(rally["set"], {"home": 0, "guest": 0, "rallies": 0})
+        entry[rally["winner"]] += 1
+        entry["rallies"] += 1
+    skills: dict[str, int] = {}
+    for touch in records["touches"]:
+        key = f"{touch['skill']} {touch['grade']}"
+        skills[key] = skills.get(key, 0) + 1
+    fps = records["fps"]
+    return {
+        "sets": {str(k): v for k, v in sorted(by_set.items())},
+        "near_team_by_set": {str(k): v for k, v in records["near"]["by_set"].items()},
+        "touches": len(records["touches"]),
+        "inferred": sum(t["inferred"] for t in records["touches"]),
+        "skills": dict(sorted(skills.items())),
+        "first_rally": _clock(records["rallies"][0]["start_frame"], fps)
+        if records["rallies"]
+        else None,
+    }

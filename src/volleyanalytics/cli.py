@@ -125,23 +125,8 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_argument("--side", choices=("near", "far"), default="near")
     actions.add_argument("--net-tolerance-m", type=float, default=0.5)
     actions.add_argument("--image-size", type=int, default=640)
-    actions.add_argument("--min-confidence", type=float, default=0.25)
-    actions.add_argument("--min-frames", type=int, default=1)
-    actions.add_argument(
-        "--block-min-frames", type=int, help="Frames a block needs (default: --min-frames)"
-    )
-    actions.add_argument("--max-gap", type=int, default=2, help="Frames")
-    actions.add_argument(
-        "--serve-absorbs-sec", type=float, default=0.0, help="Drop spikes this close to a serve"
-    )
+    _add_rule_arguments(actions)
     actions.add_argument("--balls", type=Path, help="Ball detections from clip-balls")
-    actions.add_argument(
-        "--ball-margin",
-        type=float,
-        help="Keep actions only when a moving ball comes this many box heights near",
-    )
-    actions.add_argument("--ball-window-sec", type=float, default=0.2)
-    actions.add_argument("--ball-min-confidence", type=float, default=0.3)
     actions.add_argument(
         "--scoreboard",
         type=Path,
@@ -150,6 +135,41 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_argument("--tolerance-sec", type=float, default=0.5)
     actions.add_argument("--output", type=Path, required=True, help="New JSON report path")
     actions.add_argument("--device", default="cpu", help="cpu or CUDA device index (e.g. 0)")
+    detect = commands.add_parser(
+        "match-detect", help="Run the action and ball models over every rally of a match"
+    )
+    detect.add_argument("--scoreboard", type=Path, required=True, help="scoreboard-read report")
+    detect.add_argument("--input", type=Path, required=True)
+    detect.add_argument("--permission-record", type=Path, required=True)
+    detect.add_argument("--actions-model-manifest", type=Path, required=True)
+    detect.add_argument("--ball-model-manifest", type=Path, required=True)
+    detect.add_argument("--ball-image-size", type=int, default=960)
+    detect.add_argument(
+        "--calibration",
+        nargs=2,
+        action="append",
+        required=True,
+        metavar=("COURT_JSON", "SPAN"),
+        help="Court calibration and the match span it is valid for, e.g. 0:00-51:50",
+    )
+    detect.add_argument(
+        "--output", type=Path, required=True, help="New detections file (balls go beside it)"
+    )
+    detect.add_argument("--device", default="cpu", help="cpu or CUDA device index (e.g. 0)")
+    box = commands.add_parser(
+        "match-import",
+        help="Store a match's scoreboard rallies and model touches in PostgreSQL",
+    )
+    box.add_argument("--scoreboard", type=Path, required=True, help="scoreboard-read report")
+    box.add_argument("--detections", type=Path, required=True, help="From match-detect")
+    box.add_argument("--balls", type=Path, required=True, help="From match-detect")
+    _add_rule_arguments(box)
+    box.add_argument("--home-team", required=True, help="Team on the scoreboard's home panel")
+    box.add_argument("--away-team", required=True, help="Team on the scoreboard's guest panel")
+    box.add_argument("--competition")
+    box.add_argument(
+        "--dry-run", action="store_true", help="Print what would be stored; touch no database"
+    )
     train = commands.add_parser(
         "train", help="Fine-tune a licensed detector on a YOLO dataset (writes a model manifest)"
     )
@@ -235,6 +255,41 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _add_rule_arguments(parser: argparse.ArgumentParser) -> None:
+    """How detections become events (see `EventRules`)."""
+    parser.add_argument("--min-confidence", type=float, default=0.25)
+    parser.add_argument("--min-frames", type=int, default=1)
+    parser.add_argument(
+        "--block-min-frames", type=int, help="Frames a block needs (default: --min-frames)"
+    )
+    parser.add_argument("--max-gap", type=int, default=2, help="Frames")
+    parser.add_argument(
+        "--serve-absorbs-sec", type=float, default=0.0, help="Drop spikes this close to a serve"
+    )
+    parser.add_argument(
+        "--ball-margin",
+        type=float,
+        help="Keep actions only when a moving ball comes this many box heights near",
+    )
+    parser.add_argument("--ball-window-sec", type=float, default=0.2)
+    parser.add_argument("--ball-min-confidence", type=float, default=0.3)
+
+
+def _event_rules(args: argparse.Namespace):
+    from volleyanalytics.actions import EventRules
+
+    return EventRules(
+        min_confidence=args.min_confidence,
+        min_frames=args.min_frames,
+        block_min_frames=args.block_min_frames,
+        max_gap=args.max_gap,
+        serve_absorbs_sec=args.serve_absorbs_sec,
+        ball_margin=args.ball_margin,
+        ball_window_sec=args.ball_window_sec,
+        ball_min_confidence=args.ball_min_confidence,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -306,20 +361,47 @@ def main(argv: list[str] | None = None) -> int:
                 "model_id": found["model_id"],
                 "balls_per_clip": [len(c["balls"]) for c in found["clips"]],
             }
-        elif args.command == "evaluate-actions":
-            from volleyanalytics.actions import EventRules, evaluate_actions
+        elif args.command == "match-detect":
+            from volleyanalytics.boxscore import detect_match
             from volleyanalytics.labeling import parse_span
 
-            rules = EventRules(
-                min_confidence=args.min_confidence,
-                min_frames=args.min_frames,
-                block_min_frames=args.block_min_frames,
-                max_gap=args.max_gap,
-                serve_absorbs_sec=args.serve_absorbs_sec,
-                ball_margin=args.ball_margin,
-                ball_window_sec=args.ball_window_sec,
-                ball_min_confidence=args.ball_min_confidence,
+            result = detect_match(
+                scoreboard=args.scoreboard,
+                video=args.input,
+                permission=args.permission_record,
+                actions_manifest=args.actions_model_manifest,
+                ball_manifest=args.ball_model_manifest,
+                calibrations=[(Path(path), *parse_span(span)) for path, span in args.calibration],
+                output=args.output,
+                ball_image_size=args.ball_image_size,
+                device=args.device,
             )
+        elif args.command == "match-import":
+            from volleyanalytics.boxscore import build_box_score_records, import_box_score, summary
+
+            records = build_box_score_records(
+                scoreboard=args.scoreboard,
+                detections=args.detections,
+                balls=args.balls,
+                rules=_event_rules(args),
+            )
+            result = summary(records)
+            if not args.dry_run:
+                from volleyanalytics.db import session_scope
+
+                with session_scope() as session:
+                    result["stored"] = import_box_score(
+                        session,
+                        records,
+                        home_team=args.home_team,
+                        away_team=args.away_team,
+                        competition=args.competition,
+                    )
+        elif args.command == "evaluate-actions":
+            from volleyanalytics.actions import evaluate_actions
+            from volleyanalytics.labeling import parse_span
+
+            rules = _event_rules(args)
             options = {}
             if args.labels:
                 needed = (args.input, args.permission_record, args.model_manifest)

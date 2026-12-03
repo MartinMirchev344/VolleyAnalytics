@@ -142,7 +142,11 @@ def build_parser() -> argparse.ArgumentParser:
     detect.add_argument("--input", type=Path, required=True)
     detect.add_argument("--permission-record", type=Path, required=True)
     detect.add_argument("--actions-model-manifest", type=Path, required=True)
-    detect.add_argument("--ball-model-manifest", type=Path, required=True)
+    detect.add_argument("--side", choices=("near", "far"), default="near")
+    detect.add_argument("--image-size", type=int, default=640, help="Action model input size")
+    detect.add_argument(
+        "--ball-model-manifest", type=Path, help="Also run the ball model (once per match)"
+    )
     detect.add_argument("--ball-image-size", type=int, default=960)
     detect.add_argument(
         "--calibration",
@@ -161,7 +165,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Store a match's scoreboard rallies and model touches in PostgreSQL",
     )
     box.add_argument("--scoreboard", type=Path, required=True, help="scoreboard-read report")
-    box.add_argument("--detections", type=Path, required=True, help="From match-detect")
+    box.add_argument(
+        "--detections", type=Path, nargs="+", required=True, help="match-detect files (per half)"
+    )
     box.add_argument("--balls", type=Path, required=True, help="From match-detect")
     _add_rule_arguments(box)
     box.add_argument("--home-team", required=True, help="Team on the scoreboard's home panel")
@@ -370,9 +376,11 @@ def main(argv: list[str] | None = None) -> int:
                 video=args.input,
                 permission=args.permission_record,
                 actions_manifest=args.actions_model_manifest,
-                ball_manifest=args.ball_model_manifest,
                 calibrations=[(Path(path), *parse_span(span)) for path, span in args.calibration],
                 output=args.output,
+                side=args.side,
+                image_size=args.image_size,
+                ball_manifest=args.ball_model_manifest,
                 ball_image_size=args.ball_image_size,
                 device=args.device,
             )

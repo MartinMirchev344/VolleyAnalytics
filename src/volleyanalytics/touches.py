@@ -57,30 +57,34 @@ def _window(rallies: list[dict], frame: int) -> dict | None:
     return None
 
 
-def _other(team: str) -> str:
+def other_team(team: str) -> str:
     return TEAMS[1 - TEAMS.index(team)]
 
 
-def near_team(rallies: list[dict], serve_frames: list[int]) -> dict:
+def near_team(
+    rallies: list[dict], serve_frames: list[int], far_serve_frames: list[int] = ()
+) -> dict:
     """Which team plays on the near side in each set.
 
-    In a set it is the team serving where near serves were seen. Teams change ends
-    after every set, so a set with no such serve gets the team opposite the nearest
-    set that has one (two sets away, the same team). Returns `by_set` (set number to
-    team) and per-set `votes`.
+    In a set it is the team serving where near serves were seen, and the team not
+    serving where far serves were seen. Teams change ends after every set, so a set
+    with no such serve gets the team opposite the nearest set that has one (two sets
+    away, the same team). Returns `by_set` (set number to team) and per-set `votes`.
     """
     votes: dict[int, Counter] = {}
-    for frame in serve_frames:
-        if (rally := _window(rallies, frame)) and rally["server"]:
-            votes.setdefault(rally["set"], Counter())[rally["server"]] += 1
+    for frames, far in ((serve_frames, False), (far_serve_frames, True)):
+        for frame in frames:
+            if (rally := _window(rallies, frame)) and rally["server"]:
+                team = other_team(rally["server"]) if far else rally["server"]
+                votes.setdefault(rally["set"], Counter())[team] += 1
     if not votes:
-        raise ValueError("No near-side serve falls in a rally with a known server.")
+        raise ValueError("No serve falls in a rally with a known server.")
     seen = {s: count.most_common(1)[0][0] for s, count in votes.items()}
     by_set = {}
     for number in sorted({r["set"] for r in rallies} | set(seen)):
         nearest = min(seen, key=lambda s: (abs(s - number), s))
         team = seen[nearest]
-        by_set[number] = team if (number - nearest) % 2 == 0 else _other(team)
+        by_set[number] = team if (number - nearest) % 2 == 0 else other_team(team)
     return {
         "by_set": by_set,
         "votes": {
@@ -92,9 +96,10 @@ def near_team(rallies: list[dict], serve_frames: list[int]) -> dict:
 def order_touches(
     events: list[dict], rallies: list[dict], near: dict[int, str], fps: float
 ) -> list[dict]:
-    """Near-side events with a `skill` each; a few are dropped and a few added.
+    """One side's events with a `skill` each; a few are dropped and a few added.
 
-    `near` names the near team in each set (`near_team`'s `by_set`); rallies of a set
+    `near` names the team on the events' side in each set (for near-side events,
+    `near_team`'s `by_set`; for far-side events, the other team); rallies of a set
     it does not name keep their class skills.
 
     In a rally the opponent serves: near "serves" are dropped; the first defensive

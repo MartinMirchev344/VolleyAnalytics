@@ -47,6 +47,8 @@ def test_the_near_team_is_the_one_serving_when_near_serves_are_seen_in_each_set(
         "votes": {1: {"serves": 3, "agreeing": 2}},
     }
     assert near_team(rallies, [4100])["by_set"] == {1: "home", 2: "guest"}
+    # A far-side serve votes for the other team on the near side.
+    assert near_team(rallies, [], [2100])["by_set"] == {1: "home", 2: "guest"}
     with pytest.raises(ValueError, match="known server"):
         near_team(rallies, [3500, 9000])
 

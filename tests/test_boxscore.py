@@ -74,12 +74,41 @@ def _records(winner_of_set_two="guest"):
         _det(11540, "spike"),  # set 2: home plays near after the change of ends
     ]
     clip = {"start_frame": 0, "end_frame": 13000, "fps": FPS, "detections": detections}
-    touches, near = match_touches(rallies, [clip], EventRules())
+    touches, near = match_touches(rallies, {"near": [clip]}, EventRules())
     return rallies, touches, near
 
 
 def _graded(touches):
     return [(t["rally"], t["team"], t["skill"], t["grade"]) for t in touches]
+
+
+def test_far_touches_belong_to_the_other_team_and_can_end_the_rally():
+    rallies = match_rallies(_reading(), FPS)
+    near = [_det(3200, "defense"), _det(3260, "set"), _det(3300, "spike")]
+    far = [
+        _det(3050, "serve"),  # home serves rally 2 from the far half
+        _det(3350, "defense"),  # home digs guest's attack: no kill for guest
+        _det(3700, "defense"),  # rally 3: guest serves, home (far) receives
+        _det(3760, "set"),
+        _det(3790, "spike"),  # home's attack ends rally 3, which home wins
+    ]
+    clips = {
+        side: [{"start_frame": 0, "end_frame": 13000, "fps": FPS, "detections": found}]
+        for side, found in (("near", near), ("far", far))
+    }
+    touches, found = match_touches(rallies, clips, EventRules())
+    # Only far serves are seen here: home serves from the far half, so guest is near.
+    assert found["by_set"] == {1: "guest", 2: "home"}
+    assert [(t["rally"], t["court_side"], t["team"], t["skill"], t["grade"]) for t in touches] == [
+        (1, "far", "home", "serve", "in_play"),
+        (1, "near", "guest", "reception", "ok"),
+        (1, "near", "guest", "set", "good"),
+        (1, "near", "guest", "attack", "in_play"),  # dug, so not a kill
+        (1, "far", "home", "dig", "good"),
+        (2, "far", "home", "reception", "ok"),
+        (2, "far", "home", "set", "good"),
+        (2, "far", "home", "attack", "kill"),
+    ]
 
 
 def test_touches_are_graded_by_the_rally_outcome():

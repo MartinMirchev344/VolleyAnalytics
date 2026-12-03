@@ -166,18 +166,23 @@ every batch's export.
 ```
 
 The AI box score puts these together for a whole match. `match-detect` runs the action
-model (near half) and the ball model over every rally the scoreboard reading finds.
-`match-import` turns them into rallies and touches in PostgreSQL: one rally per point
-(won by the team that gained it, served by the winner of the set's previous point), and
-near-side touches named by their place in the rally. The far team gets its points but
-no touches yet. Grades stay neutral except when the near team wins the rally: its last
-touch is then a kill, block point or ace. Players are not identified, so touches count
-in team totals only, and every record is unreviewed, so `stats` labels the figures as
+model on one half of the court (`--side near` or `far`) over every rally the scoreboard
+reading finds, and the ball model too when given (once per match; it covers both
+halves). `match-import` turns them into rallies and touches in PostgreSQL: one rally
+per point (won by the team that gained it, served by the winner of the set's previous
+point), and each half's touches named by their place in the rally, for the team on
+that half in that set (teams change ends after every set; the near team is the one
+serving where near serves are seen, or not serving where far serves are). Grades stay
+neutral except when the last touch seen in a rally belongs to the team that won it:
+it is then a kill, block point or ace. With one half only, the other team's touches
+are unseen and such grades are weaker. Players are not identified, so touches count in
+team totals only, and every record is unreviewed, so `stats` labels the figures as
 estimates. `--dry-run` prints the counts without touching the database.
 
 ```powershell
-.\.venv\Scripts\python.exe -m volleyanalytics match-detect --scoreboard outputs/scoreboard/read-v2.json --input <match.mp4> --permission-record <permission.json> --actions-model-manifest data/models/<actions-model>/model.json --ball-model-manifest data/models/<ball-model>/model.json --calibration <court-a.json> 0:00-51:50 --calibration <court-b.json> 52:20-3:00:00 --device 0 --output outputs/match/detections-v1.json
-.\.venv\Scripts\python.exe -m volleyanalytics match-import --scoreboard outputs/scoreboard/read-v2.json --detections outputs/match/detections-v1.json --balls outputs/match/detections-v1-balls.json --ball-margin 0.25 --ball-min-confidence 0.5 --min-confidence 0.55 --min-frames 3 --block-min-frames 2 --max-gap 8 --serve-absorbs-sec 1.5 --home-team "<home team>" --away-team "<away team>"
+.\.venv\Scripts\python.exe -m volleyanalytics match-detect --scoreboard outputs/scoreboard/read-v2.json --input <match.mp4> --permission-record <permission.json> --actions-model-manifest data/models/<actions-model>/model.json --ball-model-manifest data/models/<ball-model>/model.json --calibration <court-a.json> 0:00-51:50 --calibration <court-b.json> 52:20-3:00:00 --device 0 --output outputs/match/near-v1.json
+.\.venv\Scripts\python.exe -m volleyanalytics match-detect --side far --scoreboard outputs/scoreboard/read-v2.json --input <match.mp4> --permission-record <permission.json> --actions-model-manifest data/models/<actions-model>/model.json --calibration <court-a.json> 0:00-51:50 --calibration <court-b.json> 52:20-3:00:00 --device 0 --output outputs/match/far-v1.json
+.\.venv\Scripts\python.exe -m volleyanalytics match-import --scoreboard outputs/scoreboard/read-v2.json --detections outputs/match/near-v1.json outputs/match/far-v1.json --balls outputs/match/near-v1-balls.json --ball-margin 0.25 --ball-min-confidence 0.5 --min-confidence 0.55 --min-frames 3 --block-min-frames 2 --max-gap 8 --serve-absorbs-sec 1.5 --home-team "<home team>" --away-team "<away team>"
 ```
 
 ## Checks

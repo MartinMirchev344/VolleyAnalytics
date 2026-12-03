@@ -51,6 +51,9 @@ rallies and touches, so a correction changes every derived number consistently.
   `unclassified`.
 - **Sets:** score from rally winners, partials at the first rally where either team
   reaches 8, 16 and 21, and duration from the first rally start to the last rally end.
+  A set counts toward the match result only when finished (25 points, 15 in a fifth
+  set, with a two-point lead); an unfinished set, such as a recording that stops early,
+  is shown as such.
 
 ## Next feature migrations (Weeks 2–3)
 

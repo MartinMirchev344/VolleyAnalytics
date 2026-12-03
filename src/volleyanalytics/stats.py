@@ -186,6 +186,12 @@ def _skills(row) -> dict:
     }
 
 
+def set_complete(number: int, home: int, away: int) -> bool:
+    """Whether a set is finished: 25 points (15 in a fifth set) with a two-point lead."""
+    target = 15 if number == 5 else 25
+    return max(home, away) >= target and abs(home - away) >= 2
+
+
 def match_report(session: Session, match_id: UUID, reviewed_only: bool = False) -> dict:
     params = {"match_id": match_id, "reviewed_only": reviewed_only}
     match = session.execute(text(_MATCH), params).one_or_none()
@@ -196,13 +202,15 @@ def match_report(session: Session, match_id: UUID, reviewed_only: bool = False) 
     sets = []
     sets_won = {"home": 0, "away": 0}
     for row in session.execute(text(_SETS), params):
-        if row.home_points != row.away_points:
+        complete = set_complete(row.set_number, row.home_points, row.away_points)
+        if complete:
             sets_won["home" if row.home_points > row.away_points else "away"] += 1
         sets.append(
             {
                 "set_number": row.set_number,
                 "home_points": row.home_points,
                 "away_points": row.away_points,
+                "complete": complete,
                 "duration_sec": row.duration_sec,
                 "partials": {"8": row.partial_8, "16": row.partial_16, "21": row.partial_21},
             }
@@ -310,6 +318,7 @@ def render_text(report: dict) -> str:
         partials = "".join(f"{s['partials'][k] or '-':<8}" for k in ("8", "16", "21"))
         lines.append(
             f"{s['set_number']:<4} {minutes:<6} {partials}{s['home_points']}-{s['away_points']}"
+            + ("" if s["complete"] else "  unfinished")
         )
     header = (
         f"{'#':>2}  {'Name':<22} {'Sets':<10} Pts  BP  W-L | Srv Err Ace |"

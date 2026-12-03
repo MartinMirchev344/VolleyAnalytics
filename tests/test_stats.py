@@ -216,11 +216,14 @@ def test_player_team_and_point_type_stats_match_hand_scoring(database):
             "set_number": 1,
             "home_points": 7,
             "away_points": 3,
+            "complete": False,
             "duration_sec": None,
             "partials": {"8": None, "16": None, "21": None},
         }
     ]
-    assert report["result"] == {"home": 1, "away": 0}
+    # A set only counts once it is finished (25 points, two ahead).
+    assert report["result"] == {"home": 0, "away": 0}
+    assert "7-3  unfinished" in render_text(report)
 
     h1, h2, a7, a8 = (_player(report, n) for n in (1, 2, 7, 8))
     assert h1["sets"] == ["1", "", "", "", ""] and a8["sets"] == ["*", "", "", "", ""]
@@ -271,7 +274,7 @@ def test_player_team_and_point_type_stats_match_hand_scoring(database):
     ]
     text = render_text(report)
     assert "AI ESTIMATE: 39 of 39 records unreviewed" in text
-    assert "Home Club 1 - 0 Away Club" in text
+    assert "Home Club 0 - 0 Away Club" in text
 
 
 def test_reviewed_only_counts_confirmed_records(database):

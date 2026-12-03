@@ -66,7 +66,8 @@ the marks within a time tolerance. Reception, dig and freeball count as the mode
 skills were mistaken for which, and the time of every miss and false event. Detections
 are saved beside the report, so `--detections` scores them again under other clean-up
 rules (`--min-confidence`, `--min-frames`, `--max-gap`, `--serve-absorbs-sec`) without
-running the model.
+running the model. A block is a brief touch at the net that the models see on few
+frames, so `--block-min-frames` may let blocks count from fewer frames than the rest.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics evaluate-actions --labels data/labeling/actions-01/export.json --input <match.mp4> --permission-record <permission.json> --model-manifest data/models/<actions-model>/model.json --calibration <court-a.json> 0:00-51:50 --calibration <court-b.json> 52:20-3:00:00 --device 0 --output outputs/eval/actions.json
@@ -91,8 +92,8 @@ serve before the first touch is kept.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics clip-balls --labels data/labeling/actions-01/export.json --input <match.mp4> --permission-record <permission.json> --model-manifest data/models/<ball-model>/model.json --image-size 960 --device 0 --output outputs/eval/actions-01-balls.json
-.\.venv\Scripts\python.exe -m volleyanalytics evaluate-actions --detections outputs/eval/actions-detections.json --balls outputs/eval/actions-01-balls.json --ball-margin 0.25 --min-confidence 0.55 --min-frames 3 --max-gap 8 --serve-absorbs-sec 1.5 --output outputs/eval/actions-gated.json
-.\.venv\Scripts\python.exe -m volleyanalytics evaluate-actions --detections outputs/eval/actions-detections.json --balls outputs/eval/actions-01-balls.json --ball-margin 0.25 --ball-min-confidence 0.5 --min-confidence 0.55 --min-frames 3 --max-gap 8 --serve-absorbs-sec 1.5 --scoreboard outputs/scoreboard/read-v1.json --output outputs/eval/actions-ordered.json
+.\.venv\Scripts\python.exe -m volleyanalytics evaluate-actions --detections outputs/eval/actions-detections.json --balls outputs/eval/actions-01-balls.json --ball-margin 0.25 --min-confidence 0.55 --min-frames 3 --block-min-frames 2 --max-gap 8 --serve-absorbs-sec 1.5 --output outputs/eval/actions-gated.json
+.\.venv\Scripts\python.exe -m volleyanalytics evaluate-actions --detections outputs/eval/actions-detections.json --balls outputs/eval/actions-01-balls.json --ball-margin 0.25 --ball-min-confidence 0.5 --min-confidence 0.55 --min-frames 3 --block-min-frames 2 --max-gap 8 --serve-absorbs-sec 1.5 --scoreboard outputs/scoreboard/read-v1.json --output outputs/eval/actions-ordered.json
 ```
 
 `evaluate` scores a player or ball model against labelled frames: a Label Studio export

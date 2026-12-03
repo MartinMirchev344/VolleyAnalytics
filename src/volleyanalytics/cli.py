@@ -127,6 +127,9 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_argument("--image-size", type=int, default=640)
     actions.add_argument("--min-confidence", type=float, default=0.25)
     actions.add_argument("--min-frames", type=int, default=1)
+    actions.add_argument(
+        "--block-min-frames", type=int, help="Frames a block needs (default: --min-frames)"
+    )
     actions.add_argument("--max-gap", type=int, default=2, help="Frames")
     actions.add_argument(
         "--serve-absorbs-sec", type=float, default=0.0, help="Drop spikes this close to a serve"
@@ -310,6 +313,7 @@ def main(argv: list[str] | None = None) -> int:
             rules = EventRules(
                 min_confidence=args.min_confidence,
                 min_frames=args.min_frames,
+                block_min_frames=args.block_min_frames,
                 max_gap=args.max_gap,
                 serve_absorbs_sec=args.serve_absorbs_sec,
                 ball_margin=args.ball_margin,

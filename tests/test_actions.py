@@ -82,6 +82,12 @@ def test_detections_group_into_events():
     assert events[0]["peak_frame"] == 10 and events[0]["peak_score"] == 0.9
     events = group_events(detections, EventRules(max_gap=1, min_frames=2), fps=30)
     assert [(e["start_frame"], e["end_frame"]) for e in events] == [(10, 11)]
+    # A block is brief: it may count from fewer frames than other actions.
+    blocks = [_det(70, "block"), _det(71, "block"), _det(90, "block")]
+    rules = EventRules(max_gap=2, min_frames=3, block_min_frames=2)
+    assert [e["start_frame"] for e in group_events(detections + blocks, rules, fps=30)] == [10, 70]
+    with pytest.raises(ValueError, match="block_min_frames"):
+        EventRules(block_min_frames=0)
 
 
 def test_spike_right_after_a_serve_is_part_of_the_serve():

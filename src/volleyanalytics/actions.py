@@ -42,6 +42,8 @@ class EventRules:
 
     min_confidence: detections below it are ignored.
     min_frames: events detected on fewer frames are dropped (one-frame flickers).
+    block_min_frames: the same for blocks (None: min_frames). A block is a brief touch
+        at the net that the models see on few frames.
     max_gap: frames without a detection that may still lie inside one event.
     serve_absorbs_sec: a spike starting this close to a serve is the serve's own
         arm swing, not an attack (0 turns the rule off).
@@ -53,6 +55,7 @@ class EventRules:
 
     min_confidence: float = 0.25
     min_frames: int = 1
+    block_min_frames: int | None = None
     max_gap: int = 2
     serve_absorbs_sec: float = 0.0
     ball_margin: float | None = None
@@ -62,6 +65,8 @@ class EventRules:
     def __post_init__(self) -> None:
         if not 0 < self.min_confidence < 1 or self.min_frames < 1 or self.max_gap < 0:
             raise ValueError("Rules need 0 < min_confidence < 1, min_frames >= 1, max_gap >= 0.")
+        if self.block_min_frames is not None and self.block_min_frames < 1:
+            raise ValueError("block_min_frames must be at least 1.")
         if self.serve_absorbs_sec < 0:
             raise ValueError("serve_absorbs_sec must not be negative.")
         if self.ball_margin is not None and (
@@ -179,11 +184,14 @@ def group_events(
             best[key] = (d["score"], d.get("bbox"))
     events = []
     for cls in MODEL_CLASSES:
+        least = rules.min_frames
+        if cls == "block" and rules.block_min_frames is not None:
+            least = rules.block_min_frames
         frames = sorted((f, s, b) for (c, f), (s, b) in best.items() if c == cls)
         run: list[tuple[int, float, list | None]] = []
         for frame, score, bbox in [*frames, (None, 0.0, None)]:
             if run and (frame is None or frame - run[-1][0] > rules.max_gap + 1):
-                if len(run) >= rules.min_frames:
+                if len(run) >= least:
                     peak = max(run, key=lambda item: item[1])
                     events.append(
                         {

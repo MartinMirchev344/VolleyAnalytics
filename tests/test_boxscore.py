@@ -1,6 +1,8 @@
 from pathlib import Path
+from uuid import UUID
 
 import pytest
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from volleyanalytics.actions import EventRules
@@ -11,6 +13,7 @@ from volleyanalytics.boxscore import (
     match_touches,
     summary,
 )
+from volleyanalytics.models import Rally
 from volleyanalytics.stats import match_report
 
 FPS = 30.0
@@ -105,6 +108,7 @@ def test_far_touches_belong_to_the_other_team_and_can_end_the_rally():
         (1, "near", "guest", "set", "good"),
         (1, "near", "guest", "attack", "in_play"),  # dug, so not a kill
         (1, "far", "home", "dig", "good"),
+        (2, "near", "guest", "serve", "in_play"),  # unseen; taken from the scoreboard
         (2, "far", "home", "reception", "ok"),
         (2, "far", "home", "set", "good"),
         (2, "far", "home", "attack", "kill"),
@@ -140,6 +144,7 @@ def test_touches_are_graded_by_the_rally_outcome():
     assert near["by_set"] == {1: "guest", 2: "home"}
     assert _graded(touches) == [
         (0, "guest", "block", "touch"),
+        (1, "home", "serve", "in_play"),  # the scoreboard says home served rally 2
         (1, "guest", "reception", "ok"),
         (1, "guest", "set", "good"),
         (1, "guest", "attack", "kill"),
@@ -171,7 +176,61 @@ def test_import_stores_rallies_and_touches_for_the_box_score(database):
         )
         session.commit()
         report = match_report(session, stored["match_id"])
-    assert stored["rallies"] == 4 and stored["touches"] == 7
+    assert stored["rallies"] == 4 and stored["touches"] == 8
     assert [(s["home_points"], s["away_points"]) for s in report["sets"]] == [(2, 1), (0, 1)]
     assert report["team_totals"]["away"]["attack"]["kills"] == 1
-    assert report["records"]["unreviewed_touches"] == 7
+    assert report["records"]["unreviewed_touches"] == 8
+    assert report["team_totals"]["home"]["serve"]["total"] == 1  # from the scoreboard
+
+    # A rerun replaces the match's machine records, never ones a person reviewed.
+    with Session(database) as session:
+        again = import_box_score(
+            session,
+            records,
+            home_team="-",
+            away_team="-",
+            competition=None,
+            replace_match=UUID(stored["match_id"]),
+        )
+        session.commit()
+        assert again["replaced"] == {"touches": 8, "rallies": 4}
+        assert match_report(session, stored["match_id"])["records"]["touches"] == 8
+        session.execute(update(Rally).values(review_status="confirmed"))
+        session.commit()
+        with pytest.raises(ValueError, match="reviewed or hand-entered rallies"):
+            import_box_score(
+                session,
+                records,
+                home_team="-",
+                away_team="-",
+                competition=None,
+                replace_match=UUID(stored["match_id"]),
+            )
+
+
+def test_scoreboard_serves_fill_gaps_but_never_win_a_point():
+    reading = {
+        "points": [
+            {"frame": 3000, "set": 1, "winner": "home", "score": [1, 0]},
+            {"frame": 3600, "set": 1, "winner": "home", "score": [2, 0]},
+            {"frame": 4200, "set": 1, "winner": "guest", "score": [2, 1]},
+        ],
+        "other_changes": [],
+    }
+    rallies = match_rallies(reading, FPS)
+    near = [_det(3700, "defense"), _det(3800, "set"), _det(3900, "spike")]
+    clip = {"start_frame": 0, "end_frame": 5000, "fps": FPS, "detections": near}
+    # No serve is seen at all, so the near team cannot be found from serves ...
+    with pytest.raises(ValueError, match="known server"):
+        match_touches(rallies, {"near": [clip]}, EventRules())
+    clip["detections"].append(_det(3640, "serve"))  # ... a near "serve" in a home rally
+    touches, found = match_touches(rallies, {"near": [clip]}, EventRules())
+    assert found["by_set"] == {1: "home"}
+    # Home served rally 2 and won it with no touch seen: a serve, but no ace.
+    assert [(t["rally"], t["skill"], t["grade"], t["source"]) for t in touches] == [
+        (1, "serve", "in_play", "scoreboard"),
+        (2, "serve", "in_play", "model"),
+        (2, "dig", "good", "model"),  # home served rally 3, so this is no reception
+        (2, "set", "good", "model"),
+        (2, "attack", "in_play", "model"),
+    ]

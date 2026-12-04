@@ -17,8 +17,9 @@ unattributed.
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from volleyanalytics.actions import (
@@ -192,14 +193,21 @@ def match_touches(
     rallies: list[dict],
     sides: dict[str, list[dict]],
     rules: EventRules | dict[str, EventRules],
+    skills: dict[str, set[str]] | None = None,
 ) -> tuple[list[dict], dict]:
     """Touches from each analysed half, named by their place in the rally.
 
     `sides` maps "near" and/or "far" to detection clips with their `balls` attached;
-    `rules` may differ per half (far players are small and seen on fewer frames).
-    The near team of each set is found from the serves on both halves. Returns the
-    touches (rally index, team, court side, skill, grade, frame, confidence) in rally
-    order and the near-team finding, with `checks` per half (see `serve_checks`).
+    `rules` may differ per half (far players are small and seen on fewer frames), and
+    `skills` may limit which skills a half contributes (from a camera behind one end
+    line, a far attack or block at the net is hard to tell from a near player jumping).
+    The near team of each set is found from the serves on both halves.
+
+    Every rally whose server the scoreboard knows gets that team's serve: the detected
+    one if seen, else one taken from the scoreboard (no time, `source` "scoreboard").
+    Returns the touches (rally index, team, court side, skill, grade, frame or None,
+    confidence, source) in rally order and the near-team finding, with `checks` per
+    half (see `serve_checks`).
     """
     if not sides or not all(sides.values()) or set(sides) - {"near", "far"}:
         raise ValueError("Give detection clips for the near and/or far half.")
@@ -229,6 +237,8 @@ def match_touches(
             index = _rally_of(rallies, event["start_frame"])
             if index is None:
                 continue
+            if skills is not None and event["skill"] not in skills.get(side, set(NEUTRAL)):
+                continue
             touches.append(
                 {
                     "rally": index,
@@ -239,13 +249,34 @@ def match_touches(
                     "frame": event.get("peak_frame", event["start_frame"]),
                     "confidence": None if event.get("inferred") else event["peak_score"],
                     "inferred": bool(event.get("inferred")),
+                    "source": "model",
                 }
             )
-    touches.sort(key=lambda t: (t["rally"], t["frame"]))
     for index, rally in enumerate(rallies):
-        own = [t for t in touches if t["rally"] == index]
-        if own and own[-1]["team"] == rally["winner"] and own[-1]["skill"] in WINNING:
-            own[-1]["grade"] = WINNING[own[-1]["skill"]]
+        server = rally["server"]
+        if server is None or rally["set"] not in team_on["near"]:
+            continue
+        if not any(
+            t["rally"] == index and t["skill"] == "serve" and t["team"] == server for t in touches
+        ):
+            touches.append(
+                {
+                    "rally": index,
+                    "team": server,
+                    "court_side": "near" if team_on["near"][rally["set"]] == server else "far",
+                    "skill": "serve",
+                    "grade": NEUTRAL["serve"],
+                    "frame": None,
+                    "confidence": None,
+                    "inferred": True,
+                    "source": "scoreboard",
+                }
+            )
+    touches.sort(key=lambda t: (t["rally"], -1 if t["frame"] is None else t["frame"]))
+    for index, rally in enumerate(rallies):
+        seen = [t for t in touches if t["rally"] == index and not t["inferred"]]
+        if seen and seen[-1]["team"] == rally["winner"] and seen[-1]["skill"] in WINNING:
+            seen[-1]["grade"] = WINNING[seen[-1]["skill"]]
     near["checks"] = serve_checks(rallies, events, touches, team_on)
     return touches, near
 
@@ -297,6 +328,7 @@ def build_box_score_records(
     detections: list[Path],
     balls: Path,
     rules: EventRules | dict[str, EventRules],
+    skills: dict[str, set[str]] | None = None,
 ) -> dict:
     """Rallies and touches for a match from saved readings and detections (no database).
 
@@ -317,7 +349,7 @@ def build_box_score_records(
         runs[run["side"]] = run
     fps = next(iter(runs.values()))["clips"][0]["fps"]
     rallies = match_rallies(reading, fps)
-    touches, near = match_touches(rallies, {s: r["clips"] for s, r in runs.items()}, rules)
+    touches, near = match_touches(rallies, {s: r["clips"] for s, r in runs.items()}, rules, skills)
     return {
         "video_sha256": reading["video_sha256"],
         "fps": fps,
@@ -335,10 +367,24 @@ def build_box_score_records(
 
 
 def import_box_score(
-    session: Session, records: dict, *, home_team: str, away_team: str, competition: str | None
+    session: Session,
+    records: dict,
+    *,
+    home_team: str,
+    away_team: str,
+    competition: str | None,
+    replace_match: UUID | None = None,
 ) -> dict:
-    """Store a new match with the model's rallies and touches (all unreviewed)."""
-    from volleyanalytics.models import Match, Rally, Team, Touch, Video
+    """Store a new match with the model's rallies and touches (all unreviewed).
+
+    With `replace_match`, the records go into that match instead, replacing its earlier
+    machine records; it is refused if any of its rallies or touches was reviewed or
+    entered by a person, since those must never be lost to a rerun.
+    """
+    from volleyanalytics.models import Match, Team
+
+    if replace_match is not None:
+        return _replace_match_records(session, records, replace_match)
 
     def team(name: str) -> Team:
         found = session.scalar(select(Team).where(Team.name == name))
@@ -355,6 +401,39 @@ def import_box_score(
     )
     session.add(match)
     session.flush()
+    return _store_records(session, records, match)
+
+
+def _replace_match_records(session: Session, records: dict, match_id: UUID) -> dict:
+    from volleyanalytics.models import Match, Rally, Touch
+
+    match = session.get(Match, match_id)
+    if match is None:
+        raise ValueError(f"No match with ID {match_id}.")
+    for table in (Rally, Touch):
+        kept = session.scalar(
+            select(func.count())
+            .select_from(table)
+            .where(
+                table.match_id == match_id,
+                (table.review_status != "unreviewed") | (table.source == "human"),
+            )
+        )
+        if kept:
+            raise ValueError(
+                f"Match {match_id} has reviewed or hand-entered {table.__tablename__}; "
+                "import into a new match instead."
+            )
+    removed = {
+        "touches": session.execute(delete(Touch).where(Touch.match_id == match_id)).rowcount,
+        "rallies": session.execute(delete(Rally).where(Rally.match_id == match_id)).rowcount,
+    }
+    return {**_store_records(session, records, match), "replaced": removed}
+
+
+def _store_records(session: Session, records: dict, match) -> dict:
+    from volleyanalytics.models import Rally, Touch, Video
+
     video = session.scalar(select(Video).where(Video.sha256 == records["video_sha256"]))
     if video is not None:
         if video.match_id not in (None, match.id):
@@ -388,8 +467,8 @@ def import_box_score(
                 side=SIDE[touch["team"]],
                 skill=touch["skill"],
                 grade=touch["grade"],
-                video_sec=touch["frame"] / fps,
-                source="model",
+                video_sec=None if touch["frame"] is None else touch["frame"] / fps,
+                source=touch["source"],
                 confidence=touch["confidence"],
             )
         )
@@ -422,6 +501,7 @@ def summary(records: dict) -> dict:
         "near_team_by_set": {str(k): v for k, v in records["near"]["by_set"].items()},
         "touches": len(records["touches"]),
         "inferred": sum(t["inferred"] for t in records["touches"]),
+        "serves_from_scoreboard": sum(t["source"] == "scoreboard" for t in records["touches"]),
         "serve_checks": records["near"]["checks"],
         "skills": {side: dict(sorted(counts.items())) for side, counts in skills.items()},
         "first_rally": _clock(records["rallies"][0]["start_frame"], fps)

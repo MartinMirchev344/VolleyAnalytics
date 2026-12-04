@@ -177,9 +177,20 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME=VALUE",
         help="Rules that differ on the far half, e.g. min_frames=1 ball_margin=none",
     )
+    box.add_argument(
+        "--far-skills",
+        nargs="+",
+        choices=("serve", "reception", "set", "attack", "block", "dig", "freeball"),
+        help="Skills the far half contributes (default: all)",
+    )
     box.add_argument("--home-team", required=True, help="Team on the scoreboard's home panel")
     box.add_argument("--away-team", required=True, help="Team on the scoreboard's guest panel")
     box.add_argument("--competition")
+    box.add_argument(
+        "--replace-match",
+        type=UUID,
+        help="Replace this match's earlier machine records (refused if any were reviewed)",
+    )
     box.add_argument(
         "--dry-run", action="store_true", help="Print what would be stored; touch no database"
     )
@@ -418,6 +429,7 @@ def main(argv: list[str] | None = None) -> int:
                 detections=args.detections,
                 balls=args.balls,
                 rules=_side_rules(_event_rules(args), args.far_rules),
+                skills={"far": set(args.far_skills)} if args.far_skills else None,
             )
             result = summary(records)
             if not args.dry_run:
@@ -430,6 +442,7 @@ def main(argv: list[str] | None = None) -> int:
                         home_team=args.home_team,
                         away_team=args.away_team,
                         competition=args.competition,
+                        replace_match=args.replace_match,
                     )
         elif args.command == "evaluate-actions":
             from volleyanalytics.actions import evaluate_actions

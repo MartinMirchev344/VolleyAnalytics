@@ -48,8 +48,8 @@ rallies and touches, so a correction changes every derived number consistently.
 - **Team totals** include unattributed touches.
 - **Points won per set** credits each rally to the winner's last ace/kill/block point,
   else to a block if the loser was blocked, else to the loser's last error, else
-  `unclassified`. When only one team's touches are recorded, its other points are
-  opponent errors and the opponent's other points stay `unclassified` (its own play).
+  `unclassified`. In a set where only one team's attacks are recorded, its other points
+  are opponent errors and the opponent's other points stay `unclassified` (its own play).
 - **Sets:** score from rally winners, partials at the first rally where either team
   reaches 8, 16 and 21, and duration from the first rally start to the last rally end.
   A set counts toward the match result only when finished (25 points, 15 in a fifth

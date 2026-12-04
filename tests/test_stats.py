@@ -442,18 +442,21 @@ def test_database_rejects_inconsistent_records(database, case):
 def test_with_one_team_followed_its_other_points_are_opponent_errors(database):
     # Only home's touches are recorded. r1: home kill. r2: home wins, no home scoring
     # touch -> away error. r3: away wins after a home attack error -> home error.
-    # r4: away wins, no home error -> away's own play (unclassified).
+    # r4: away wins, no home error -> away's own play (unclassified). In set 2 no home
+    # attack is recorded (home was out of sight), so home's win there stays unclassified.
     rallies = [
-        ("home", ("home", None, "attack", "kill")),
-        ("home", ("home", None, "reception", "ok")),
-        ("away", ("home", None, "attack", "error")),
-        ("away", ("home", None, "attack", "in_play")),
+        (1, "home", ("home", None, "attack", "kill")),
+        (1, "home", ("home", None, "reception", "ok")),
+        (1, "away", ("home", None, "attack", "error")),
+        (1, "away", ("home", None, "attack", "in_play")),
+        (2, "home", ("home", None, "reception", "ok")),
     ]
     with Session(database) as session, session.begin():
         match = _match(session)
-        for number, (winner, touch) in enumerate(rallies, start=1):
-            _rally(session, match, 1, number, None, winner, touches=[touch])
+        for number, (set_number, winner, touch) in enumerate(rallies, start=1):
+            _rally(session, match, set_number, number, None, winner, touches=[touch])
         report = match_report(session, match.id)
-    won = {entry["side"]: entry for entry in report["points_won"]}
-    assert (won["home"]["attack"], won["home"]["opponent_error"]) == (1, 1)
-    assert (won["away"]["opponent_error"], won["away"]["unclassified"]) == (1, 1)
+    won = {(entry["set_number"], entry["side"]): entry for entry in report["points_won"]}
+    assert (won[1, "home"]["attack"], won[1, "home"]["opponent_error"]) == (1, 1)
+    assert (won[1, "away"]["opponent_error"], won[1, "away"]["unclassified"]) == (1, 1)
+    assert won[2, "home"]["unclassified"] == 1

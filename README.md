@@ -191,8 +191,9 @@ When a near serve or attack is the last touch seen in a rally its team lost, the
 path grades it: no ball back in the near half within 4 s makes it an error, and a ball
 back there within 1.2 s of an attack makes it blocked. `--team home|guest` keeps only
 that team's touches (the scoreboard panel's name), for a team that follows itself: in
-`stats` its other points then count as opponent errors, and the opponent's other points
-as the opponent's own play. `--replace-match` puts a rerun into an earlier match in
+`stats`, in each set where its attacks were seen (it played the near half), its other
+points then count as opponent errors and the opponent's other points as the opponent's
+own play. `--replace-match` puts a rerun into an earlier match in
 place of its machine records and gives the match the teams named; it is refused once
 any record there has been reviewed or entered by hand.
 

@@ -114,7 +114,7 @@ loser_error AS (
     ORDER BY rally_id, sequence DESC
 ),
 tracked AS (
-    SELECT DISTINCT side FROM t
+    SELECT DISTINCT set_number, side FROM t WHERE skill = 'attack'
 )
 SELECT r.set_number, r.winning_side AS side,
        CASE
@@ -123,9 +123,9 @@ SELECT r.set_number, r.winning_side AS side,
            WHEN s.skill = 'block' THEN 'block'
            WHEN e.grade = 'blocked' THEN 'block'
            WHEN e.grade = 'error' THEN 'opponent_error'
-           WHEN r.winning_side IN (SELECT side FROM tracked)
-                AND (CASE r.winning_side WHEN 'home' THEN 'away' ELSE 'home' END)
-                    NOT IN (SELECT side FROM tracked)
+           WHEN (r.set_number, r.winning_side) IN (SELECT set_number, side FROM tracked)
+                AND (r.set_number, CASE r.winning_side WHEN 'home' THEN 'away' ELSE 'home' END)
+                    NOT IN (SELECT set_number, side FROM tracked)
                THEN 'opponent_error'
            ELSE 'unclassified'
        END AS point_type,

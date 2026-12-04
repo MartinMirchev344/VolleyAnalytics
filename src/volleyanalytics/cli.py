@@ -183,6 +183,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("serve", "reception", "set", "attack", "block", "dig", "freeball"),
         help="Skills the far half contributes (default: all)",
     )
+    box.add_argument(
+        "--team",
+        choices=("home", "guest"),
+        help="Follow one team (its scoreboard panel): keep only its touches",
+    )
     box.add_argument("--home-team", required=True, help="Team on the scoreboard's home panel")
     box.add_argument("--away-team", required=True, help="Team on the scoreboard's guest panel")
     box.add_argument("--competition")
@@ -430,6 +435,7 @@ def main(argv: list[str] | None = None) -> int:
                 balls=args.balls,
                 rules=_side_rules(_event_rules(args), args.far_rules),
                 skills={"far": set(args.far_skills)} if args.far_skills else None,
+                team=args.team,
             )
             result = summary(records)
             if not args.dry_run:

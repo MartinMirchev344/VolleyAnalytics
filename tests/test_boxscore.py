@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from volleyanalytics.actions import EventRules
 from volleyanalytics.boxscore import (
     detection_spans,
+    grade_errors,
     import_box_score,
     match_rallies,
     match_touches,
@@ -234,3 +235,35 @@ def test_scoreboard_serves_fill_gaps_but_never_win_a_point():
         (2, "set", "good", "model"),
         (2, "attack", "in_play", "model"),
     ]
+
+
+def test_a_lost_serve_or_attack_is_an_error_when_the_ball_never_comes_back():
+    rallies = [
+        {"set": 1, "start_frame": 0, "end_frame": 600, "server": "guest", "winner": "home"},
+        {"set": 1, "start_frame": 600, "end_frame": 1200, "server": "home", "winner": "home"},
+        {"set": 1, "start_frame": 1200, "end_frame": 1800, "server": "home", "winner": "home"},
+        {"set": 1, "start_frame": 1800, "end_frame": 2400, "server": "home", "winner": "home"},
+    ]
+
+    def touch(rally, skill, frame, side="near", team="guest"):
+        return {
+            "rally": rally,
+            "team": team,
+            "court_side": side,
+            "skill": skill,
+            "grade": "in_play",
+            "frame": frame,
+            "inferred": False,
+        }
+
+    touches = [
+        touch(0, "serve", 100),  # never comes back: served out
+        touch(1, "attack", 700),  # comes back at once: blocked
+        touch(2, "attack", 1300),  # comes back 2.5 s later: home played it, no error
+        touch(3, "attack", 1900),  # home's dig seen afterwards: not ours to grade
+        touch(3, "dig", 1950, side="far", team="home"),
+    ]
+    inside = {700 + 20: True, 1300 + 75: True}
+    grade_errors(rallies, touches, inside, FPS)
+    assert [t["grade"] for t in touches] == ["error", "blocked", "in_play", "in_play", "in_play"]
+    grade_errors(rallies, touches, {}, FPS)  # no ball seen at all: nothing changes

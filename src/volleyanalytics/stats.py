@@ -5,8 +5,10 @@ Definitions (also printed with every report):
 - BP (break points): a player's points scored while their team was serving.
 - W-L: points minus touches graded 'error' or attack 'blocked' (each lost the rally).
 - Points won per set: each rally is credited to the winner's last ace/kill/block point,
-  else to a block if the loser's attack was blocked, else to the loser's last error,
-  else 'unclassified' (e.g. a penalty, or touches not yet recorded).
+  else to a block if the loser's attack was blocked, else to the loser's last error.
+  When only one team's touches are recorded (one team followed), its other points are
+  the opponent's errors; the opponent's other points stay 'unclassified' (its own
+  play, of a kind not recorded). Otherwise 'unclassified' (e.g. a penalty).
 - Rejected records never count. By default unreviewed records count and the report says
   how many there are; with reviewed_only, only confirmed/corrected records count.
 """
@@ -110,6 +112,9 @@ loser_error AS (
     FROM t
     WHERE side <> winning_side AND grade IN ('error', 'blocked')
     ORDER BY rally_id, sequence DESC
+),
+tracked AS (
+    SELECT DISTINCT side FROM t
 )
 SELECT r.set_number, r.winning_side AS side,
        CASE
@@ -118,6 +123,10 @@ SELECT r.set_number, r.winning_side AS side,
            WHEN s.skill = 'block' THEN 'block'
            WHEN e.grade = 'blocked' THEN 'block'
            WHEN e.grade = 'error' THEN 'opponent_error'
+           WHEN r.winning_side IN (SELECT side FROM tracked)
+                AND (CASE r.winning_side WHEN 'home' THEN 'away' ELSE 'home' END)
+                    NOT IN (SELECT side FROM tracked)
+               THEN 'opponent_error'
            ELSE 'unclassified'
        END AS point_type,
        count(*) AS points

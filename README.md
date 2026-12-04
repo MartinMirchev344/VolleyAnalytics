@@ -187,13 +187,18 @@ line a far attack or block at the net is hard to tell from a near player jumping
 `--far-skills` limits what the far half contributes (e.g. `serve reception dig`). The
 scoreboard knows who served every rally, so each rally gets its server's serve even
 when no model saw it (stored with source `scoreboard`, never graded an ace).
-`--replace-match` puts a rerun into an earlier match in place of its machine records;
+When a near serve or attack is the last touch seen in a rally its team lost, the ball's
+path grades it: no ball back in the near half within 4 s makes it an error, and a ball
+back there within 1.2 s of an attack makes it blocked. `--team home|guest` keeps only
+that team's touches (the scoreboard panel's name), for a team that follows itself: in
+`stats` its other points then count as opponent errors, and the opponent's other points
+as the opponent's own play. `--replace-match` puts a rerun into an earlier match in place of its machine records;
 it is refused once any record there has been reviewed or entered by hand.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics match-detect --scoreboard outputs/scoreboard/read-v2.json --input <match.mp4> --permission-record <permission.json> --actions-model-manifest data/models/<actions-model>/model.json --ball-model-manifest data/models/<ball-model>/model.json --calibration <court-a.json> 0:00-51:50 --calibration <court-b.json> 52:20-3:00:00 --device 0 --output outputs/match/near-v1.json
 .\.venv\Scripts\python.exe -m volleyanalytics match-detect --side far --scoreboard outputs/scoreboard/read-v2.json --input <match.mp4> --permission-record <permission.json> --actions-model-manifest data/models/<actions-model>/model.json --calibration <court-a.json> 0:00-51:50 --calibration <court-b.json> 52:20-3:00:00 --device 0 --output outputs/match/far-v1.json
-.\.venv\Scripts\python.exe -m volleyanalytics match-import --scoreboard outputs/scoreboard/read-v2.json --detections outputs/match/near-v1.json outputs/match/far-v1.json --balls outputs/match/near-v1-balls.json --ball-margin 0.25 --ball-min-confidence 0.5 --min-confidence 0.55 --min-frames 3 --block-min-frames 2 --max-gap 8 --serve-absorbs-sec 1.5 --far-rules min_confidence=0.25 min_frames=1 max_gap=2 block_min_frames=none --far-skills serve reception dig --home-team "<home team>" --away-team "<away team>"
+.\.venv\Scripts\python.exe -m volleyanalytics match-import --scoreboard outputs/scoreboard/read-v2.json --detections outputs/match/near-v1.json outputs/match/far-v1.json --balls outputs/match/near-v1-balls.json --ball-margin 0.25 --ball-min-confidence 0.5 --min-confidence 0.55 --min-frames 3 --block-min-frames 2 --max-gap 8 --serve-absorbs-sec 1.5 --far-rules min_confidence=0.25 min_frames=1 max_gap=2 block_min_frames=none --far-skills serve reception dig --team guest --home-team "<home team>" --away-team "<away team>"
 ```
 
 ## Checks

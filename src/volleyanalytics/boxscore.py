@@ -29,6 +29,7 @@ from volleyanalytics.actions import (
     detect_actions,
     detect_clip_balls,
     group_events,
+    moving_balls,
 )
 from volleyanalytics.touches import near_team, order_touches, other_team
 from volleyanalytics.video import inspect_video
@@ -47,6 +48,14 @@ NEUTRAL = {
     "freeball": "good",
 }
 WINNING = {"serve": "ace", "attack": "kill", "block": "point"}
+# After a near team's last touch in a rally it lost, where the ball goes next tells an
+# error from the opponent's play: a ball landing in the near half this soon after an
+# attack was blocked back; no ball there for this long means the ball never came back
+# (a serve or attack out or in the net on the far side). Balls are seen well only on
+# the near half, so far-half touches are not graded this way.
+BLOCKED_SEC = 1.2
+RETURN_SEC = 4.0
+NET_MARGIN_M = 0.5  # a ball counts as in the near half this far from the centre line
 
 
 def match_rallies(reading: dict, fps: float, max_rally_sec: float = MAX_RALLY_SEC) -> list[dict]:
@@ -194,8 +203,15 @@ def match_touches(
     sides: dict[str, list[dict]],
     rules: EventRules | dict[str, EventRules],
     skills: dict[str, set[str]] | None = None,
+    team: str | None = None,
 ) -> tuple[list[dict], dict]:
     """Touches from each analysed half, named by their place in the rally.
+
+    With `team` (a scoreboard team, "home" or "guest") only that team's touches are
+    returned, from whichever half it plays in each set; the other team's seen touches
+    still decide grades (a reception after our serve means it was no ace). The box
+    score then follows one team, and the report credits its other points to opponent
+    errors.
 
     `sides` maps "near" and/or "far" to detection clips with their `balls` attached;
     `rules` may differ per half (far players are small and seen on fewer frames), and
@@ -211,6 +227,8 @@ def match_touches(
     """
     if not sides or not all(sides.values()) or set(sides) - {"near", "far"}:
         raise ValueError("Give detection clips for the near and/or far half.")
+    if team not in (None, "home", "guest"):
+        raise ValueError("team must be home or guest (the scoreboard panel).")
     if isinstance(rules, EventRules):
         rules = dict.fromkeys(sides, rules)
     fps = next(iter(sides.values()))[0]["fps"]
@@ -277,8 +295,71 @@ def match_touches(
         seen = [t for t in touches if t["rally"] == index and not t["inferred"]]
         if seen and seen[-1]["team"] == rally["winner"] and seen[-1]["skill"] in WINNING:
             seen[-1]["grade"] = WINNING[seen[-1]["skill"]]
+    inside = _near_half_balls(sides.get("near", []), rules.get("near"), fps)
+    grade_errors(rallies, touches, inside, fps)
     near["checks"] = serve_checks(rallies, events, touches, team_on)
+    if team is not None:  # the other team's touches only helped to grade
+        touches = [t for t in touches if t["team"] == team]
     return touches, near
+
+
+def _near_half_balls(clips: list[dict], rules: EventRules | None, fps: float) -> dict:
+    """Frames with a moving ball whose floor point lies inside the near half."""
+    from volleyanalytics.calibration import CENTRE_LINE_M, COURT_WIDTH_M, CourtCalibration
+
+    inside: dict[int, bool] = {}
+    loaded: dict[str, CourtCalibration] = {}
+    for clip in clips:
+        if not clip.get("balls") or not clip.get("calibration"):
+            continue
+        calibration = loaded.setdefault(
+            clip["calibration"], CourtCalibration.load(Path(clip["calibration"]))
+        )
+        size = (calibration.source_width, calibration.source_height)
+        least = rules.ball_min_confidence if rules else 0.3
+        for frame, points in moving_balls(clip["balls"], least, fps).items():
+            for x, y in points:
+                position = calibration.court_position([x - 1, y - 1, x + 1, y], *size)
+                if (
+                    position is not None
+                    and 0 <= position[0] <= COURT_WIDTH_M
+                    and 0 <= position[1] <= CENTRE_LINE_M - NET_MARGIN_M
+                ):
+                    inside[frame] = True
+    return inside
+
+
+def grade_errors(
+    rallies: list[dict], touches: list[dict], inside: dict[int, bool], fps: float
+) -> None:
+    """Grade a near-half serve or attack that lost the rally as an error (or blocked).
+
+    Only when it is the last touch seen in the rally and the ball's path decides it:
+    `inside` marks frames with the ball in the near half. A ball back there within
+    BLOCKED_SEC of an attack means it was blocked; no ball there for RETURN_SEC after a
+    serve or attack means it never came back. Without ball frames nothing is graded.
+    """
+    if not inside:
+        return
+    blocked, back = round(BLOCKED_SEC * fps), round(RETURN_SEC * fps)
+    for index, rally in enumerate(rallies):
+        seen = [t for t in touches if t["rally"] == index and not t["inferred"]]
+        if not seen:
+            continue
+        last = seen[-1]
+        if (
+            last["court_side"] != "near"
+            or last["team"] == rally["winner"]
+            or last["skill"] not in ("serve", "attack")
+        ):
+            continue
+        start = last["frame"] + round(0.3 * fps)  # the ball leaving the player's hands
+        end = min(last["frame"] + back, rally["end_frame"])
+        returned = next((f for f in range(start, end) if inside.get(f)), None)
+        if returned is None:
+            last["grade"] = "error"
+        elif last["skill"] == "attack" and returned - last["frame"] <= blocked:
+            last["grade"] = "blocked"
 
 
 def serve_checks(
@@ -329,6 +410,7 @@ def build_box_score_records(
     balls: Path,
     rules: EventRules | dict[str, EventRules],
     skills: dict[str, set[str]] | None = None,
+    team: str | None = None,
 ) -> dict:
     """Rallies and touches for a match from saved readings and detections (no database).
 
@@ -349,7 +431,9 @@ def build_box_score_records(
         runs[run["side"]] = run
     fps = next(iter(runs.values()))["clips"][0]["fps"]
     rallies = match_rallies(reading, fps)
-    touches, near = match_touches(rallies, {s: r["clips"] for s, r in runs.items()}, rules, skills)
+    touches, near = match_touches(
+        rallies, {s: r["clips"] for s, r in runs.items()}, rules, skills, team
+    )
     return {
         "video_sha256": reading["video_sha256"],
         "fps": fps,

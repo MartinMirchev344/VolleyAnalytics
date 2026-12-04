@@ -170,6 +170,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     box.add_argument("--balls", type=Path, required=True, help="From match-detect")
     _add_rule_arguments(box)
+    box.add_argument(
+        "--far-rules",
+        nargs="+",
+        default=[],
+        metavar="NAME=VALUE",
+        help="Rules that differ on the far half, e.g. min_frames=1 ball_margin=none",
+    )
     box.add_argument("--home-team", required=True, help="Team on the scoreboard's home panel")
     box.add_argument("--away-team", required=True, help="Team on the scoreboard's guest panel")
     box.add_argument("--competition")
@@ -279,6 +286,25 @@ def _add_rule_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--ball-window-sec", type=float, default=0.2)
     parser.add_argument("--ball-min-confidence", type=float, default=0.3)
+
+
+def _side_rules(rules, far: list[str]) -> dict:
+    """The rules per half: the far half's differ by `far` (NAME=VALUE, "none" for None)."""
+    from dataclasses import fields, replace
+
+    types = {f.name: f.type for f in fields(rules)}
+    changes = {}
+    for item in far:
+        name, sep, value = item.partition("=")
+        if not sep or name not in types:
+            raise ValueError(
+                f"Far rule {item!r} must be NAME=VALUE with NAME one of {list(types)}."
+            )
+        if value.lower() == "none":
+            changes[name] = None
+        else:
+            changes[name] = int(value) if "int" in str(types[name]) else float(value)
+    return {"near": rules, "far": replace(rules, **changes)}
 
 
 def _event_rules(args: argparse.Namespace):
@@ -391,7 +417,7 @@ def main(argv: list[str] | None = None) -> int:
                 scoreboard=args.scoreboard,
                 detections=args.detections,
                 balls=args.balls,
-                rules=_event_rules(args),
+                rules=_side_rules(_event_rules(args), args.far_rules),
             )
             result = summary(records)
             if not args.dry_run:

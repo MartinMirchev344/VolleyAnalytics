@@ -109,6 +109,30 @@ def test_far_touches_belong_to_the_other_team_and_can_end_the_rally():
         (2, "far", "home", "set", "good"),
         (2, "far", "home", "attack", "kill"),
     ]
+    # The scoreboard knows who served rally 2 (home, far) and rally 3 (guest, near).
+    assert found["checks"] == {
+        "near": {
+            "own_serve_rallies": 1,
+            "serve_seen": 0,
+            "other_serve_rallies": 1,
+            "false_serve": 0,
+            "reception_seen": 1,
+        },
+        "far": {
+            "own_serve_rallies": 1,
+            "serve_seen": 1,
+            "other_serve_rallies": 1,
+            "false_serve": 0,
+            "reception_seen": 1,
+        },
+    }
+    # The far half may keep shorter events: a one-frame far serve counts only there.
+    strict = EventRules(min_frames=2)
+    clips["far"][0]["detections"] = [_det(3050, "serve")]
+    _, found = match_touches(rallies, clips, {"near": strict, "far": EventRules()})
+    assert found["checks"]["far"]["serve_seen"] == 1
+    with pytest.raises(ValueError, match="known server"):  # no serve left on either half
+        match_touches(rallies, clips, strict)
 
 
 def test_touches_are_graded_by_the_rally_outcome():

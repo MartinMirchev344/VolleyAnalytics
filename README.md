@@ -177,7 +177,12 @@ neutral except when the last touch seen in a rally belongs to the team that won 
 it is then a kill, block point or ace. With one half only, the other team's touches
 are unseen and such grades are weaker. Players are not identified, so touches count in
 team totals only, and every record is unreviewed, so `stats` labels the figures as
-estimates. `--dry-run` prints the counts without touching the database.
+estimates. `--dry-run` prints the counts without touching the database, with checks
+that need no marked touches: the scoreboard says who served each rally, so for each half
+it reports how often its team's serve was seen, how often a serve was seen in rallies the
+other team served, and how often a reception was seen there. Far players are small and
+seen on fewer frames, so `--far-rules` (NAME=VALUE, e.g. `min_frames=1 ball_margin=none`)
+sets the far half's clean-up rules apart from the near half's.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics match-detect --scoreboard outputs/scoreboard/read-v2.json --input <match.mp4> --permission-record <permission.json> --actions-model-manifest data/models/<actions-model>/model.json --ball-model-manifest data/models/<ball-model>/model.json --calibration <court-a.json> 0:00-51:50 --calibration <court-b.json> 52:20-3:00:00 --device 0 --output outputs/match/near-v1.json

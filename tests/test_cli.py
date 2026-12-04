@@ -28,3 +28,16 @@ def test_database_driver_exception_is_redacted(monkeypatch, capsys):
     error = capsys.readouterr().err
     assert "RuntimeError" in error
     assert "secret-password" not in error
+
+
+def test_far_rules_override_the_near_rules():
+    from volleyanalytics.actions import EventRules
+    from volleyanalytics.cli import _side_rules
+
+    base = EventRules(min_frames=3, ball_margin=0.25)
+    rules = _side_rules(base, ["min_frames=1", "ball_margin=none", "min_confidence=0.4"])
+    assert rules["near"] is base
+    assert (rules["far"].min_frames, rules["far"].ball_margin) == (1, None)
+    assert rules["far"].min_confidence == 0.4
+    with pytest.raises(ValueError, match="NAME=VALUE"):
+        _side_rules(base, ["frames=1"])

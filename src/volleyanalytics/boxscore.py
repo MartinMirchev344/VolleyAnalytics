@@ -189,23 +189,28 @@ def _rally_of(rallies: list[dict], frame: int) -> int | None:
 
 
 def match_touches(
-    rallies: list[dict], sides: dict[str, list[dict]], rules: EventRules
+    rallies: list[dict],
+    sides: dict[str, list[dict]],
+    rules: EventRules | dict[str, EventRules],
 ) -> tuple[list[dict], dict]:
     """Touches from each analysed half, named by their place in the rally.
 
-    `sides` maps "near" and/or "far" to detection clips with their `balls` attached.
+    `sides` maps "near" and/or "far" to detection clips with their `balls` attached;
+    `rules` may differ per half (far players are small and seen on fewer frames).
     The near team of each set is found from the serves on both halves. Returns the
     touches (rally index, team, court side, skill, grade, frame, confidence) in rally
-    order and the near-team finding.
+    order and the near-team finding, with `checks` per half (see `serve_checks`).
     """
     if not sides or not all(sides.values()) or set(sides) - {"near", "far"}:
         raise ValueError("Give detection clips for the near and/or far half.")
+    if isinstance(rules, EventRules):
+        rules = dict.fromkeys(sides, rules)
     fps = next(iter(sides.values()))[0]["fps"]
     events = {
         side: [
             e
             for clip in clips
-            for e in group_events(clip["detections"], rules, fps, clip.get("balls"))
+            for e in group_events(clip["detections"], rules[side], fps, clip.get("balls"))
         ]
         for side, clips in sides.items()
     }
@@ -241,11 +246,57 @@ def match_touches(
         own = [t for t in touches if t["rally"] == index]
         if own and own[-1]["team"] == rally["winner"] and own[-1]["skill"] in WINNING:
             own[-1]["grade"] = WINNING[own[-1]["skill"]]
+    near["checks"] = serve_checks(rallies, events, touches, team_on)
     return touches, near
 
 
+def serve_checks(
+    rallies: list[dict], events: dict[str, list[dict]], touches: list[dict], team_on: dict
+) -> dict:
+    """Checks that need no marked touches: the scoreboard says who served each rally.
+
+    Per half: in rallies its team served, how often a serve was seen; in rallies the
+    other team served, how often a serve was seen anyway (false) and how often a
+    reception was seen (not inferred). Rallies with an unknown server are left out.
+    """
+    checks = {}
+    for side, found in events.items():
+        tally = dict.fromkeys(
+            ("own_serve_rallies", "serve_seen", "other_serve_rallies", "false_serve"), 0
+        )
+        tally["reception_seen"] = 0
+        for index, rally in enumerate(rallies):
+            team = team_on[side].get(rally["set"])
+            if rally["server"] is None or team is None:
+                continue
+            serves = any(
+                e["class"] == "serve"
+                and rally["start_frame"] <= e["start_frame"] < rally["end_frame"]
+                for e in found
+            )
+            if rally["server"] == team:
+                tally["own_serve_rallies"] += 1
+                tally["serve_seen"] += serves
+            else:
+                tally["other_serve_rallies"] += 1
+                tally["false_serve"] += serves
+                tally["reception_seen"] += any(
+                    t["rally"] == index
+                    and t["court_side"] == side
+                    and t["skill"] == "reception"
+                    and not t["inferred"]
+                    for t in touches
+                )
+        checks[side] = tally
+    return checks
+
+
 def build_box_score_records(
-    *, scoreboard: Path, detections: list[Path], balls: Path, rules: EventRules
+    *,
+    scoreboard: Path,
+    detections: list[Path],
+    balls: Path,
+    rules: EventRules | dict[str, EventRules],
 ) -> dict:
     """Rallies and touches for a match from saved readings and detections (no database).
 
@@ -371,6 +422,7 @@ def summary(records: dict) -> dict:
         "near_team_by_set": {str(k): v for k, v in records["near"]["by_set"].items()},
         "touches": len(records["touches"]),
         "inferred": sum(t["inferred"] for t in records["touches"]),
+        "serve_checks": records["near"]["checks"],
         "skills": {side: dict(sorted(counts.items())) for side, counts in skills.items()},
         "first_rally": _clock(records["rallies"][0]["start_frame"], fps)
         if records["rallies"]

@@ -183,27 +183,34 @@ def test_import_stores_rallies_and_touches_for_the_box_score(database):
     assert report["records"]["unreviewed_touches"] == 8
     assert report["team_totals"]["home"]["serve"]["total"] == 1  # from the scoreboard
 
-    # A rerun replaces the match's machine records, never ones a person reviewed.
+    # A rerun replaces the match's machine records (and its teams, here swapped), never
+    # ones a person reviewed.
     with Session(database) as session:
         again = import_box_score(
             session,
             records,
-            home_team="-",
-            away_team="-",
+            home_team="Away Club",
+            away_team="Home Club",
             competition=None,
             replace_match=UUID(stored["match_id"]),
         )
         session.commit()
         assert again["replaced"] == {"touches": 8, "rallies": 4}
-        assert match_report(session, stored["match_id"])["records"]["touches"] == 8
+        report = match_report(session, stored["match_id"])
+        assert report["records"]["touches"] == 8
+        assert (report["match"]["home_team"], report["match"]["away_team"]) == (
+            "Away Club",
+            "Home Club",
+        )
+        assert report["match"]["competition"] == "U20"
         session.execute(update(Rally).values(review_status="confirmed"))
         session.commit()
         with pytest.raises(ValueError, match="reviewed or hand-entered rallies"):
             import_box_score(
                 session,
                 records,
-                home_team="-",
-                away_team="-",
+                home_team="Away Club",
+                away_team="Home Club",
                 competition=None,
                 replace_match=UUID(stored["match_id"]),
             )

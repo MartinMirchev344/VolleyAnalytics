@@ -192,8 +192,9 @@ path grades it: no ball back in the near half within 4 s makes it an error, and 
 back there within 1.2 s of an attack makes it blocked. `--team home|guest` keeps only
 that team's touches (the scoreboard panel's name), for a team that follows itself: in
 `stats` its other points then count as opponent errors, and the opponent's other points
-as the opponent's own play. `--replace-match` puts a rerun into an earlier match in place of its machine records;
-it is refused once any record there has been reviewed or entered by hand.
+as the opponent's own play. `--replace-match` puts a rerun into an earlier match in
+place of its machine records and gives the match the teams named; it is refused once
+any record there has been reviewed or entered by hand.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics match-detect --scoreboard outputs/scoreboard/read-v2.json --input <match.mp4> --permission-record <permission.json> --actions-model-manifest data/models/<actions-model>/model.json --ball-model-manifest data/models/<ball-model>/model.json --calibration <court-a.json> 0:00-51:50 --calibration <court-b.json> 52:20-3:00:00 --device 0 --output outputs/match/near-v1.json

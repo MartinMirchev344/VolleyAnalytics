@@ -462,13 +462,11 @@ def import_box_score(
     """Store a new match with the model's rallies and touches (all unreviewed).
 
     With `replace_match`, the records go into that match instead, replacing its earlier
-    machine records; it is refused if any of its rallies or touches was reviewed or
-    entered by a person, since those must never be lost to a rerun.
+    machine records, and the match takes the given teams (and competition, if given); it
+    is refused if any of its rallies or touches was reviewed or entered by a person,
+    since those must never be lost to a rerun.
     """
     from volleyanalytics.models import Match, Team
-
-    if replace_match is not None:
-        return _replace_match_records(session, records, replace_match)
 
     def team(name: str) -> Team:
         found = session.scalar(select(Team).where(Team.name == name))
@@ -478,17 +476,18 @@ def import_box_score(
             session.flush()
         return found
 
-    match = Match(
-        home_team_id=team(home_team).id,
-        away_team_id=team(away_team).id,
-        competition=competition,
-    )
+    teams = {"home_team_id": team(home_team).id, "away_team_id": team(away_team).id}
+    if replace_match is not None:
+        return _replace_match_records(session, records, replace_match, teams, competition)
+    match = Match(**teams, competition=competition)
     session.add(match)
     session.flush()
     return _store_records(session, records, match)
 
 
-def _replace_match_records(session: Session, records: dict, match_id: UUID) -> dict:
+def _replace_match_records(
+    session: Session, records: dict, match_id: UUID, teams: dict, competition: str | None
+) -> dict:
     from volleyanalytics.models import Match, Rally, Touch
 
     match = session.get(Match, match_id)
@@ -512,6 +511,10 @@ def _replace_match_records(session: Session, records: dict, match_id: UUID) -> d
         "touches": session.execute(delete(Touch).where(Touch.match_id == match_id)).rowcount,
         "rallies": session.execute(delete(Rally).where(Rally.match_id == match_id)).rowcount,
     }
+    for field, value in teams.items():
+        setattr(match, field, value)
+    if competition is not None:
+        match.competition = competition
     return {**_store_records(session, records, match), "replaced": removed}
 
 

@@ -194,7 +194,7 @@ def build_parser() -> argparse.ArgumentParser:
     box.add_argument(
         "--replace-match",
         type=UUID,
-        help="Replace this match's earlier machine records (refused if any were reviewed)",
+        help="Replace this match's machine records and teams (refused if any were reviewed)",
     )
     box.add_argument(
         "--dry-run", action="store_true", help="Print what would be stored; touch no database"

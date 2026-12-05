@@ -281,6 +281,16 @@ def build_parser() -> argparse.ArgumentParser:
         "label-studio", help="Start the local Label Studio (localhost only, no telemetry)"
     )
     studio.add_argument("--port", type=int, default=8080)
+    review = commands.add_parser(
+        "review", help="Review how each point was won, on a local page (this computer only)"
+    )
+    review.add_argument("--match-id", type=UUID, required=True)
+    review.add_argument("--port", type=int, default=8765)
+    review.add_argument(
+        "--summary",
+        action="store_true",
+        help="Print how often the model called the point right, and start no page",
+    )
     return parser
 
 
@@ -553,6 +563,15 @@ def main(argv: list[str] | None = None) -> int:
             from volleyanalytics.labeling import start_label_studio
 
             return start_label_studio(args.port)
+        elif args.command == "review":
+            from volleyanalytics.review import rallies, serve_review
+
+            if not args.summary:
+                return serve_review(args.match_id, args.port)
+            from volleyanalytics.db import session_scope
+
+            with session_scope() as session:
+                result = rallies(session, args.match_id)["agreement"]
         elif args.command == "label-actions-export":
             from volleyanalytics.labeling import export_action_clips, parse_span
 

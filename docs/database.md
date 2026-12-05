@@ -16,6 +16,8 @@ stand in for PostgreSQL tests.
 | | set_lineups | Per set: starter with zone 1–6 (unique per side), substitute or libero |
 | | rallies | Set 1–5, rally number (unique per set), serving/winning side (null = unknown), video start/end seconds, source, confidence, review status |
 | | touches | Ordered contacts per rally: side, player (null = unattributed), skill, grade, video second, source, confidence, review status |
+| `0004_point_review` | matches | `followed_side` (home/away, null = both teams recorded): the one team a match follows |
+| | touches | `model_grade`: the model's own grade, kept when a review changed it |
 
 Composite foreign keys guarantee that a touch's rally and player belong to the same match,
 and that the player's side matches the touch's side. Allowed grades per skill:
@@ -48,8 +50,9 @@ rallies and touches, so a correction changes every derived number consistently.
 - **Team totals** include unattributed touches.
 - **Points won per set** credits each rally to the winner's last ace/kill/block point,
   else to a block if the loser was blocked, else to the loser's last error, else
-  `unclassified`. In a set where only one team's attacks are recorded, its other points
-  are opponent errors and the opponent's other points stay `unclassified` (its own play).
+  `unclassified`. A match imported with `--team` follows one team (`followed_side`):
+  its other points are opponent errors in reviewed rallies and in sets where the model
+  saw its attacks, and the opponent's other points stay `unclassified` (its own play).
 - **Sets:** score from rally winners, partials at the first rally where either team
   reaches 8, 16 and 21, and duration from the first rally start to the last rally end.
   A set counts toward the match result only when finished (25 points, 15 in a fifth

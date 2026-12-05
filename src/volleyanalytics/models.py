@@ -78,6 +78,10 @@ class Match(Base):
     __table_args__ = (
         CheckConstraint("home_team_id <> away_team_id", name="distinct_teams"),
         CheckConstraint("spectators IS NULL OR spectators >= 0", name="nonnegative_spectators"),
+        CheckConstraint(
+            "followed_side IS NULL OR followed_side IN ('home', 'away')",
+            name="valid_followed_side",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -90,6 +94,8 @@ class Match(Base):
     spectators: Mapped[int | None] = mapped_column(Integer)
     first_referee: Mapped[str | None] = mapped_column(String(200))
     second_referee: Mapped[str | None] = mapped_column(String(200))
+    # The one team whose touches are recorded, when the match follows a single team.
+    followed_side: Mapped[str | None] = mapped_column(String(4))
     created_at: Mapped[datetime] = _created_at()
 
 
@@ -255,6 +261,8 @@ class Touch(Base):
     roster_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     skill: Mapped[str] = mapped_column(String(16))
     grade: Mapped[str] = mapped_column(String(16))
+    # A model's own grade, kept when a review changed it (to measure the model).
+    model_grade: Mapped[str | None] = mapped_column(String(16))
     video_sec: Mapped[float | None] = mapped_column(Float)
     source: Mapped[str] = mapped_column(String(16))
     confidence: Mapped[float | None] = mapped_column(Float)

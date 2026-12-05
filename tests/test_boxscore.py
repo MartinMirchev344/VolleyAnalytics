@@ -163,6 +163,7 @@ def test_import_stores_rallies_and_touches_for_the_box_score(database):
     records = {
         "video_sha256": "0" * 64,
         "fps": FPS,
+        "team": "guest",
         "rallies": rallies,
         "touches": touches,
         "near": near,
@@ -178,6 +179,7 @@ def test_import_stores_rallies_and_touches_for_the_box_score(database):
         session.commit()
         report = match_report(session, stored["match_id"])
     assert stored["rallies"] == 4 and stored["touches"] == 8
+    assert report["match"]["followed_side"] == "away"  # the guest panel's team
     assert [(s["home_points"], s["away_points"]) for s in report["sets"]] == [(2, 1), (0, 1)]
     assert report["team_totals"]["away"]["attack"]["kills"] == 1
     assert report["records"]["unreviewed_touches"] == 8

@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Point review</title>
+<style>
+  :root { --bg: #f6f7f9; --panel: #fff; --line: #dde1e6; --text: #1d232b; --muted: #66707c;
+          --accent: #2458c6; --ok: #1f8a4c; --warn: #b7791f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; color: var(--text); background: var(--bg);
+         display: grid; grid-template-columns: 250px 1fr; height: 100vh; }
+  #list { overflow-y: auto; border-right: 1px solid var(--line); background: var(--panel); }
+  #list .set { position: sticky; top: 0; background: #eef1f5; padding: 4px 10px; font-weight: 600; }
+  #list button { display: flex; width: 100%; gap: 8px; align-items: center; padding: 5px 10px;
+                 border: 0; border-bottom: 1px solid #f0f2f4; background: none; font: inherit;
+                 text-align: left; cursor: pointer; color: inherit; }
+  #list button.current { background: #e3ebfb; }
+  #list .dot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid #aab2bd; flex: none; }
+  #list .agreed .dot { background: var(--ok); border-color: var(--ok); }
+  #list .changed .dot { background: var(--warn); border-color: var(--warn); }
+  #list .score { font-variant-numeric: tabular-nums; width: 46px; }
+  #list .who { color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  main { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; overflow-y: auto; }
+  header { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; }
+  #progress { color: var(--muted); }
+  video { width: 100%; max-height: 62vh; background: #000; border-radius: 4px; }
+  #rally { font-size: 16px; }
+  #rally .won { font-weight: 600; }
+  #model { color: var(--muted); }
+  #choices { display: flex; flex-wrap: wrap; gap: 8px; }
+  #choices button { padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px;
+                    background: var(--panel); font: inherit; cursor: pointer; color: inherit; }
+  #choices button.model { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  #choices button.chosen { background: #e3ebfb; }
+  #choices kbd, #keys kbd { font: 12px ui-monospace, monospace; background: #eef1f5;
+                            border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+  #keys { color: var(--muted); font-size: 13px; }
+  #error { color: #b42318; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<nav id="list" aria-label="Rallies"></nav>
+<main>
+  <header>
+    <h1 id="title">Point review</h1>
+    <span id="progress"></span>
+  </header>
+  <video id="video" src="/video" controls preload="metadata"></video>
+  <div id="rally"></div>
+  <div id="model"></div>
+  <div id="choices"></div>
+  <div id="error" role="alert"></div>
+  <div id="keys">
+    <kbd>1</kbd>–<kbd>6</kbd> decide &middot; <kbd>Enter</kbd> the model is right &middot;
+    <kbd>N</kbd>/<kbd>P</kbd> next/previous &middot; <kbd>U</kbd> undo the review &middot;
+    <kbd>Space</kbd> play/pause &middot; <kbd>R</kbd> replay &middot; <kbd>W</kbd> whole rally &middot;
+    <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> 3 s &middot;
+    speed <select id="speed"><option>1</option><option>1.5</option><option>2</option></select>
+  </div>
+</main>
+<script>
+const LABELS = {
+  ace: "Ace", kill: "Kill", block: "Block point", their_error: "Their error",
+  serve_error: "Serve error", reception_error: "Reception error", attack_error: "Attack error",
+  blocked: "Attack blocked", other_error: "Other error (set, dig, net, rotation...)",
+  their_play: "Their play (kill, ace or block)",
+};
+const video = document.getElementById("video");
+let data = null, index = 0, stopAt = null;
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+function ours() { return data.teams[data.followed_side]; }
+function theirs() { return data.teams[data.followed_side === "home" ? "away" : "home"]; }
+function status(r) {
+  if (!r.reviewed) return "";
+  return r.call === r.model_call ? "agreed" : "changed";
+}
+
+function renderList() {
+  const list = document.getElementById("list");
+  list.replaceChildren();
+  let set = null;
+  data.rallies.forEach((r, i) => {
+    if (r.set !== set) { set = r.set; list.append(el("div", {className: "set"}, `Set ${set}`)); }
+    const won = r.winning_side ? data.teams[r.winning_side] : "?";
+    const item = el("button", {className: [status(r), i === index ? "current" : ""].join(" "),
+                                onclick: () => show(i)},
+      el("span", {className: "dot"}),
+      el("span", {className: "score"}, `${r.score.home}-${r.score.away}`),
+      el("span", {className: "who"}, r.reviewed ? LABELS[r.call] : won));
+    list.append(item);
+  });
+  list.querySelector(".current")?.scrollIntoView({block: "nearest"});
+}
+
+function renderProgress() {
+  const a = data.agreement;
+  const share = a.reviewed ? ` (${Math.round(100 * a.agreed / a.reviewed)}%)` : "";
+  document.getElementById("progress").textContent =
+    `Reviewed ${a.reviewed} of ${a.total} - model right ${a.agreed} of ${a.reviewed}${share}`;
+}
+
+function show(i) {
+  index = Math.max(0, Math.min(i, data.rallies.length - 1));
+  const r = data.rallies[index];
+  const weWon = r.winning_side === data.followed_side;
+  const serving = r.serving_side ? data.teams[r.serving_side] : "unknown";
+  document.getElementById("rally").replaceChildren(
+    `Set ${r.set}, rally ${r.number}: ${r.score.home}-${r.score.away}. Serve: ${serving}. `,
+    el("span", {className: "won"}, r.winning_side
+      ? `${weWon ? ours() : theirs()} won the point.` : "No winner known."));
+  document.getElementById("model").textContent = r.model_call
+    ? `Model: ${LABELS[r.model_call]}` + (r.reviewed ? ` - reviewed: ${LABELS[r.call]}` : "")
+    : "";
+  const choices = document.getElementById("choices");
+  choices.replaceChildren(...r.options.map((name, k) => el("button", {
+    className: [name === r.model_call ? "model" : "", r.reviewed && name === r.call ? "chosen" : ""]
+      .join(" "),
+    onclick: () => decide(name),
+  }, el("kbd", {}, String(k + 1)), " ", (weWon ? `${ours()}: ` : "") + LABELS[name])));
+  document.getElementById("error").textContent = "";
+  renderList();
+  play(r.clip_start_sec);
+}
+
+function play(from) {
+  const r = data.rallies[index];
+  if (from === undefined || from === null) return;
+  stopAt = r.end_sec + 0.5;
+  video.currentTime = from;
+  video.play().catch(() => {});
+}
+
+async function load() {
+  const response = await fetch("/api/rallies");
+  data = await response.json();
+  if (!response.ok) { document.getElementById("error").textContent = data.error; return; }
+  document.getElementById("title").textContent =
+    `${data.teams.home} - ${data.teams.away}, following ${ours()}`;
+  renderProgress();
+  const next = data.rallies.findIndex(r => r.options.length && !r.reviewed);
+  show(next < 0 ? 0 : next);
+}
+
+async function decide(decision) {
+  const r = data.rallies[index];
+  const response = await fetch("/api/decide", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({rally_id: r.id, decision}),
+  });
+  const answer = await response.json();
+  if (!response.ok) { document.getElementById("error").textContent = answer.error; return; }
+  data = answer;
+  renderProgress();
+  if (decision === null) { show(index); return; }
+  const after = data.rallies.findIndex((x, k) => k > index && x.options.length && !x.reviewed);
+  show(after < 0 ? index + 1 : after);
+}
+
+video.addEventListener("timeupdate", () => {
+  if (stopAt !== null && video.currentTime >= stopAt) { video.pause(); stopAt = null; }
+});
+document.getElementById("speed").addEventListener("change", e => {
+  video.playbackRate = Number(e.target.value);
+  e.target.blur();
+});
+video.addEventListener("ratechange", () => {
+  document.getElementById("speed").value = String(video.playbackRate);
+});
+
+document.addEventListener("keydown", e => {
+  if (!data || e.ctrlKey || e.metaKey || e.altKey) return;
+  const r = data.rallies[index];
+  const key = e.key.toLowerCase();
+  if (/^[1-9]$/.test(key) && r.options[Number(key) - 1]) decide(r.options[Number(key) - 1]);
+  else if (key === "enter" && r.model_call) decide(r.model_call);
+  else if (key === "n") show(index + 1);
+  else if (key === "p") show(index - 1);
+  else if (key === "u" && r.reviewed) decide(null);
+  else if (key === " ") { video.paused ? video.play() : video.pause(); }
+  else if (key === "r") play(r.clip_start_sec);
+  else if (key === "w") play(r.start_sec);
+  else if (key === "arrowleft") video.currentTime = Math.max(0, video.currentTime - 3);
+  else if (key === "arrowright") video.currentTime += 3;
+  else return;
+  e.preventDefault();
+});
+
+load();
+</script>
+</body>
+</html>

@@ -437,6 +437,7 @@ def build_box_score_records(
     return {
         "video_sha256": reading["video_sha256"],
         "fps": fps,
+        "team": team,
         "rallies": rallies,
         "touches": touches,
         "near": near,
@@ -476,17 +477,21 @@ def import_box_score(
             session.flush()
         return found
 
-    teams = {"home_team_id": team(home_team).id, "away_team_id": team(away_team).id}
+    fields = {
+        "home_team_id": team(home_team).id,
+        "away_team_id": team(away_team).id,
+        "followed_side": SIDE.get(records.get("team")),
+    }
     if replace_match is not None:
-        return _replace_match_records(session, records, replace_match, teams, competition)
-    match = Match(**teams, competition=competition)
+        return _replace_match_records(session, records, replace_match, fields, competition)
+    match = Match(**fields, competition=competition)
     session.add(match)
     session.flush()
     return _store_records(session, records, match)
 
 
 def _replace_match_records(
-    session: Session, records: dict, match_id: UUID, teams: dict, competition: str | None
+    session: Session, records: dict, match_id: UUID, fields: dict, competition: str | None
 ) -> dict:
     from volleyanalytics.models import Match, Rally, Touch
 
@@ -511,7 +516,7 @@ def _replace_match_records(
         "touches": session.execute(delete(Touch).where(Touch.match_id == match_id)).rowcount,
         "rallies": session.execute(delete(Rally).where(Rally.match_id == match_id)).rowcount,
     }
-    for field, value in teams.items():
+    for field, value in fields.items():
         setattr(match, field, value)
     if competition is not None:
         match.competition = competition

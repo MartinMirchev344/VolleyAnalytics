@@ -72,6 +72,7 @@ def _rally(
     touches=(),
     status="unreviewed",
     start=None,
+    source="human",
 ) -> Rally:
     rally = Rally(
         match_id=match.id,
@@ -96,7 +97,7 @@ def _rally(
                 roster_id=roster.id if roster else None,
                 skill=skill,
                 grade=grade,
-                source="human",
+                source=source,
                 review_status=rest[0] if rest else status,
             )
         )
@@ -440,23 +441,33 @@ def test_database_rejects_inconsistent_records(database, case):
 
 
 def test_with_one_team_followed_its_other_points_are_opponent_errors(database):
-    # Only home's touches are recorded. r1: home kill. r2: home wins, no home scoring
-    # touch -> away error. r3: away wins after a home attack error -> home error.
-    # r4: away wins, no home error -> away's own play (unclassified). In set 2 no home
-    # attack is recorded (home was out of sight), so home's win there stays unclassified.
+    # The match follows home; the model recorded only home's touches. r1: home kill.
+    # r2: home wins, no home scoring touch -> away error. r3: away wins after a home
+    # attack error -> home error. r4: away wins, no home error -> away's own play
+    # (unclassified). In set 2 the model saw no home attack (home was out of sight), so
+    # home's win there stays unclassified, unless a person reviewed the rally.
     rallies = [
-        (1, "home", ("home", None, "attack", "kill")),
-        (1, "home", ("home", None, "reception", "ok")),
-        (1, "away", ("home", None, "attack", "error")),
-        (1, "away", ("home", None, "attack", "in_play")),
-        (2, "home", ("home", None, "reception", "ok")),
+        (1, "home", ("home", None, "attack", "kill"), "unreviewed"),
+        (1, "home", ("home", None, "reception", "ok"), "unreviewed"),
+        (1, "away", ("home", None, "attack", "error"), "unreviewed"),
+        (1, "away", ("home", None, "attack", "in_play"), "unreviewed"),
+        (2, "home", ("home", None, "reception", "ok"), "unreviewed"),
+        (2, "home", ("home", None, "reception", "ok"), "confirmed"),
     ]
     with Session(database) as session, session.begin():
         match = _match(session)
-        for number, (set_number, winner, touch) in enumerate(rallies, start=1):
-            _rally(session, match, set_number, number, None, winner, touches=[touch])
+        match.followed_side = "home"
+        for number, (set_number, winner, touch, status) in enumerate(rallies, start=1):
+            _rally(
+                session, match, set_number, number, None, winner, [touch], status, source="model"
+            )
         report = match_report(session, match.id)
+        match.followed_side = None  # both teams recorded: nothing is inferred
+        session.flush()
+        both = match_report(session, match.id)
     won = {(entry["set_number"], entry["side"]): entry for entry in report["points_won"]}
     assert (won[1, "home"]["attack"], won[1, "home"]["opponent_error"]) == (1, 1)
     assert (won[1, "away"]["opponent_error"], won[1, "away"]["unclassified"]) == (1, 1)
-    assert won[2, "home"]["unclassified"] == 1
+    assert (won[2, "home"]["unclassified"], won[2, "home"]["opponent_error"]) == (1, 1)
+    home = [e for e in both["points_won"] if e["side"] == "home"]
+    assert sum(e["opponent_error"] for e in home) == 0

@@ -6,9 +6,10 @@ Definitions (also printed with every report):
 - W-L: points minus touches graded 'error' or attack 'blocked' (each lost the rally).
 - Points won per set: each rally is credited to the winner's last ace/kill/block point,
   else to a block if the loser's attack was blocked, else to the loser's last error.
-  When only one team's touches are recorded (one team followed), its other points are
-  the opponent's errors; the opponent's other points stay 'unclassified' (its own
-  play, of a kind not recorded). Otherwise 'unclassified' (e.g. a penalty).
+  When the match follows one team (only its touches are recorded), its other points
+  are the opponent's errors, in reviewed rallies and in sets where the model saw its
+  attacks; the opponent's other points stay 'unclassified' (its own play, of a kind
+  not recorded). Otherwise 'unclassified' (e.g. a penalty).
 - Rejected records never count. By default unreviewed records count and the report says
   how many there are; with reviewed_only, only confirmed/corrected records count.
 """
@@ -30,7 +31,7 @@ WITH r AS (
       AND (NOT :reviewed_only OR review_status IN {_REVIEWED})
 ),
 t AS (
-    SELECT t.rally_id, t.sequence, t.side, t.roster_id, t.skill, t.grade,
+    SELECT t.rally_id, t.sequence, t.side, t.roster_id, t.skill, t.grade, t.source,
            t.review_status IN {_REVIEWED} AS reviewed,
            r.set_number, r.serving_side, r.winning_side
     FROM touches AS t
@@ -62,7 +63,8 @@ _COUNTS = """
 
 _MATCH = """
 SELECT m.competition, m.starts_at, m.venue, m.city, m.spectators,
-       m.first_referee, m.second_referee, h.name AS home_team, a.name AS away_team
+       m.first_referee, m.second_referee, m.followed_side,
+       h.name AS home_team, a.name AS away_team
 FROM matches AS m
 JOIN teams AS h ON h.id = m.home_team_id
 JOIN teams AS a ON a.id = m.away_team_id
@@ -113,8 +115,12 @@ loser_error AS (
     WHERE side <> winning_side AND grade IN ('error', 'blocked')
     ORDER BY rally_id, sequence DESC
 ),
-tracked AS (
-    SELECT DISTINCT set_number, side FROM t WHERE skill = 'attack'
+followed AS (
+    SELECT followed_side AS side FROM matches WHERE id = :match_id
+),
+seen AS (
+    SELECT DISTINCT t.set_number FROM t JOIN followed AS f ON f.side = t.side
+    WHERE t.skill = 'attack' AND t.source <> 'human'
 )
 SELECT r.set_number, r.winning_side AS side,
        CASE
@@ -123,9 +129,8 @@ SELECT r.set_number, r.winning_side AS side,
            WHEN s.skill = 'block' THEN 'block'
            WHEN e.grade = 'blocked' THEN 'block'
            WHEN e.grade = 'error' THEN 'opponent_error'
-           WHEN (r.set_number, r.winning_side) IN (SELECT set_number, side FROM tracked)
-                AND (r.set_number, CASE r.winning_side WHEN 'home' THEN 'away' ELSE 'home' END)
-                    NOT IN (SELECT set_number, side FROM tracked)
+           WHEN r.winning_side = (SELECT side FROM followed)
+                AND (r.reviewed OR r.set_number IN (SELECT set_number FROM seen))
                THEN 'opponent_error'
            ELSE 'unclassified'
        END AS point_type,
@@ -259,6 +264,7 @@ def match_report(session: Session, match_id: UUID, reviewed_only: bool = False) 
             "city": match.city,
             "spectators": match.spectators,
             "referees": [name for name in (match.first_referee, match.second_referee) if name],
+            "followed_side": match.followed_side,
         },
         "reviewed_only": reviewed_only,
         "records": {
@@ -304,6 +310,10 @@ def render_text(report: dict) -> str:
         status = f"AI ESTIMATE: {unreviewed} of {total} records unreviewed"
     else:
         status = f"All {total} records reviewed"
+    if m.get("followed_side"):
+        followed = m["home_team" if m["followed_side"] == "home" else "away_team"]
+        status += f"; only {followed}'s touches recorded (the other team's unclassified"
+        status += " points are its own play)"
     lines = [
         f"{m['home_team']} {report['result']['home']} - {report['result']['away']} "
         f"{m['away_team']}",

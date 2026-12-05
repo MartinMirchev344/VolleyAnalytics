@@ -190,17 +190,34 @@ when no model saw it (stored with source `scoreboard`, never graded an ace).
 When a near serve or attack is the last touch seen in a rally its team lost, the ball's
 path grades it: no ball back in the near half within 4 s makes it an error, and a ball
 back there within 1.2 s of an attack makes it blocked. `--team home|guest` keeps only
-that team's touches (the scoreboard panel's name), for a team that follows itself: in
-`stats`, in each set where its attacks were seen (it played the near half), its other
-points then count as opponent errors and the opponent's other points as the opponent's
-own play. `--replace-match` puts a rerun into an earlier match in
-place of its machine records and gives the match the teams named; it is refused once
-any record there has been reviewed or entered by hand.
+that team's touches (the scoreboard panel's name), for a team that follows itself, and
+marks the match as following it: in `stats`, in reviewed rallies and in each set where
+its attacks were seen (it played the near half), its other points then count as opponent
+errors and the opponent's other points as the opponent's own play. `--replace-match`
+puts a rerun into an earlier match in place of its machine records and gives the match
+the teams named; it is refused once any record there has been reviewed or entered by
+hand.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics match-detect --scoreboard outputs/scoreboard/read-v2.json --input <match.mp4> --permission-record <permission.json> --actions-model-manifest data/models/<actions-model>/model.json --ball-model-manifest data/models/<ball-model>/model.json --calibration <court-a.json> 0:00-51:50 --calibration <court-b.json> 52:20-3:00:00 --device 0 --output outputs/match/near-v1.json
 .\.venv\Scripts\python.exe -m volleyanalytics match-detect --side far --scoreboard outputs/scoreboard/read-v2.json --input <match.mp4> --permission-record <permission.json> --actions-model-manifest data/models/<actions-model>/model.json --calibration <court-a.json> 0:00-51:50 --calibration <court-b.json> 52:20-3:00:00 --device 0 --output outputs/match/far-v1.json
 .\.venv\Scripts\python.exe -m volleyanalytics match-import --scoreboard outputs/scoreboard/read-v2.json --detections outputs/match/near-v1.json outputs/match/far-v1.json --balls outputs/match/near-v1-balls.json --ball-margin 0.25 --ball-min-confidence 0.5 --min-confidence 0.55 --min-frames 3 --block-min-frames 2 --max-gap 8 --serve-absorbs-sec 1.5 --far-rules min_confidence=0.25 min_frames=1 max_gap=2 block_min_frames=none --far-skills serve reception dig --team guest --home-team "<home team>" --away-team "<away team>"
+```
+
+`review` checks how each point was won, for a match that follows one team, on a local
+page that only this computer can open. For each rally it plays the end of the rally
+(from 2 s before the followed team's last touch the model saw to the score change) and
+shows the model's call; the reviewer confirms it (Enter) or picks another with a number
+key: for a point won, ace, kill, block point or opponent error; for a point lost, the
+team's serve, reception or attack error, a blocked attack, another error, or the
+opponent's play. The decision is stored on the team's touches (a changed model touch
+keeps its own grade in `model_grade`; a touch the model missed is added with source
+`human`), so `stats --reviewed-only` gives the reviewed box score. The page counts how
+often the model called the point right; `--summary` prints that, with the mix-ups.
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics review --match-id <match-uuid>
+.\.venv\Scripts\python.exe -m volleyanalytics review --match-id <match-uuid> --summary
 ```
 
 ## Checks

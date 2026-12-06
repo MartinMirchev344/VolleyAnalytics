@@ -152,8 +152,10 @@ change of sets. The report lists every point with its time and winner, correctio
 rules cannot explain, and set results; when the scorer clears the board without showing
 the winning point, the sets panel tells who won it and that point is marked as inferred.
 Accuracy on held-out labelled moments is measured by cross-validation first. A further
-batch made with `--reading` takes one moment in each score that has no label yet,
-starting with scores whose digits are seldom labelled; `scoreboard-read` then takes
+batch made with `--reading` takes one moment in each score that has no label yet:
+first scores within a minute of a spot where the reading may be wrong (a correction, or
+a point less than 10 s after the previous one, too soon for a serve, a rally and the
+update), then scores whose digits are seldom labelled; `scoreboard-read` then takes
 every batch's export.
 
 ```powershell

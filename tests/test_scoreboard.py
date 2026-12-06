@@ -7,6 +7,7 @@ import pytest
 
 from volleyanalytics.scoreboard import (
     ScoreboardLayout,
+    _unlabelled_scores,
     create_layout,
     export_score_labels,
     load_samples,
@@ -15,6 +16,7 @@ from volleyanalytics.scoreboard import (
     read_scoreboard,
     sample_scoreboard,
     score_timeline,
+    suspect_frames,
 )
 from volleyanalytics.video import file_sha256
 
@@ -233,6 +235,31 @@ def test_reader_recovers_every_point_from_a_few_labels(tmp_path):
     assert not {sequence[i] for i in chosen} & {sequence[i] for i in picked}
     with pytest.raises(ValueError, match="new report"):
         read_scoreboard(samples=samples, labels=[export], output=tmp_path / "r.json")
+
+
+def test_labels_go_first_where_the_reading_may_be_wrong(tmp_path):
+    # 2-1 comes 6 s after 2-0: too quick for a rally, so the reading may be wrong there.
+    scores = [(0, 0, 0), (1000, 1, 0), (6000, 2, 0), (6180, 2, 1), (12000, 3, 1), (22000, 3, 2)]
+    states = [
+        {"frame": f, "home": h, "guest": g, "sets_home": 0, "sets_guest": 0} for f, h, g in scores
+    ]
+    points = [{"frame": f, "set": 1, "score": [h, g], "winner": "home"} for f, h, g in scores[1:]]
+    correction = {"frame": 25000, "set": 1, "kind": "correction", "score": [3, 2]}
+    report = {"points": points, "other_changes": [correction], "states": states}
+    assert suspect_frames(report, 30.0) == [6180, 25000]
+
+    export = tmp_path / "export.json"
+    export.write_text("[]")
+    reading = tmp_path / "read.json"
+    reading.write_text(json.dumps({**report, "labels": [str(export)]}))
+    frames = np.arange(0, 26000, 15)
+    order = _unlabelled_scores(reading, frames, list(range(len(frames))), 30.0)
+
+    def score(i):
+        return max((s for s in scores if s[0] <= frames[i]), key=lambda s: s[0])[1:]
+
+    # Scores within a minute of a suspect spot come first, the longest-shown first.
+    assert [score(i) for i in order] == [(2, 1), (1, 0), (3, 2), (2, 0), (3, 1), (0, 0)]
 
 
 def test_a_winning_point_the_board_never_showed_is_inferred():

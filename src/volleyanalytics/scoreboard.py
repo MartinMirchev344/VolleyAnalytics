@@ -20,6 +20,10 @@ from volleyanalytics.video import inspect_video, open_video, reference_frame
 
 PANELS = ("home", "guest", "sets")
 BOARD_MATCH = 0.8  # template match score below which the board counts as not visible
+# A point this soon after the previous one is likely a misread (a serve, a rally and the
+# scorer's update take longer); labels go first to scores this close to such a spot.
+QUICK_POINT_SEC = 10.0
+SUSPECT_SEC = 60.0
 
 SCORE_LABEL_CONFIG = """<View>
   <Header value="Type the score shown on the board. Tick the box if it cannot be read."/>
@@ -193,11 +197,28 @@ def load_samples(path: Path) -> tuple[dict, dict]:
     return arrays, meta
 
 
-def _unlabelled_scores(reading: Path, frames: np.ndarray, usable: list[int]) -> list[int]:
-    """One moment in each score of a reading that has no label yet, rarest digits first.
+def suspect_frames(report: dict, fps: float) -> list[int]:
+    """Where a reading may have misread the board: each correction, and each point that
+    came sooner after the previous one than a serve, a rally and the update can take."""
+    quick = round(QUICK_POINT_SEC * fps)
+    points = report["points"]
+    spots = [c["frame"] for c in report["other_changes"] if c["kind"] == "correction"]
+    spots += [
+        b["frame"]
+        for a, b in zip(points, points[1:], strict=False)
+        if a["set"] == b["set"] and b["frame"] - a["frame"] < quick
+    ]
+    return sorted(spots)
 
-    Digit shapes are learned from labels, so scores whose digits are seldom labelled
-    are where another label teaches the reader most.
+
+def _unlabelled_scores(
+    reading: Path, frames: np.ndarray, usable: list[int], fps: float
+) -> list[int]:
+    """One moment in each score of a reading that has no label yet: scores near a spot
+    where the reading may be wrong first (`suspect_frames`), then rarest digits first.
+
+    Digit shapes are learned from labels, so a label where the reader went wrong, or on
+    digits seldom labelled, teaches it most.
     """
     report = json.loads(reading.read_text(encoding="utf-8"))
     labelled = load_score_labels(*(Path(p) for p in report["labels"]))
@@ -206,6 +227,8 @@ def _unlabelled_scores(reading: Path, frames: np.ndarray, usable: list[int]) -> 
         for name in FIELDS:
             for digit in str(values[name]):
                 seen[(name, digit)] = seen.get((name, digit), 0) + 1
+    spots = suspect_frames(report, fps)
+    near = round(SUSPECT_SEC * fps)
     starts = [int(np.searchsorted(frames, s["frame"])) for s in report["states"]]
     open_set = set(usable)
     candidates = []
@@ -216,10 +239,13 @@ def _unlabelled_scores(reading: Path, frames: np.ndarray, usable: list[int]) -> 
             continue
         state = report["states"][k]
         rarity = min(seen.get((f, d), 0) for f in POINT_FIELDS for d in str(state[f]))
-        candidates.append((rarity, end - start, inside[len(inside) // 2]))
-    # Rarest digits first; among equals, scores that stayed up longest (surest reading).
-    candidates.sort(key=lambda c: (c[0], -c[1]))
-    return [i for _, _, i in candidates]
+        first, last = int(frames[start]), int(frames[end - 1])
+        suspect = any(first - near <= spot <= last + near for spot in spots)
+        candidates.append((not suspect, rarity, -(end - start), inside[len(inside) // 2]))
+    # Suspect scores first; then rarest digits; among equals, scores that stayed up
+    # longest (surest reading).
+    candidates.sort(key=lambda c: c[:3])
+    return [c[3] for c in candidates]
 
 
 def export_score_labels(
@@ -235,6 +261,7 @@ def export_score_labels(
 
     Without `reading` the moments are spread over the match. With a `scoreboard-read`
     report, each moment is in a different score that has no label yet, preferring
+    scores near a correction or a too-quick point (where the reading may be wrong), then
     scores whose digits are seldom labelled. Moments are only taken where the board is
     visible for two seconds either side, so the labelled score is the one the board
     shows around that frame.
@@ -248,7 +275,7 @@ def export_score_labels(
         i for i in range(margin, len(found) - margin) if found[i - margin : i + margin + 1].all()
     ]
     if reading is not None:
-        usable = _unlabelled_scores(reading, arrays["frames"], usable)
+        usable = _unlabelled_scores(reading, arrays["frames"], usable, meta["fps"])
     if count < 1 or len(usable) < count:
         raise ValueError(f"Only {len(usable)} usable moments for {count} labels.")
     if reading is not None:

@@ -24,7 +24,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from volleyanalytics.boxscore import NEUTRAL
+from volleyanalytics.boxscore import NEUTRAL, SIDE
 from volleyanalytics.models import Match, Rally, Team, Touch
 
 # How the followed team won or lost a point, and the touch that decided it.
@@ -231,6 +231,44 @@ def agreement(listed: list[dict]) -> dict:
         "total": sum(1 for r in listed if r["options"]),
         "agreed": sum(1 for r in done if r["call"] == r["model_call"]),
         "model_call_to_reviewed_call": mixups,
+    }
+
+
+def check_calls(session: Session, match_id: UUID, records: dict) -> dict:
+    """How often fresh model records (from `build_box_score_records`) call the reviewed
+    points of a match right, to measure a rule or model change without touching the
+    reviews. Rallies are paired by set and by the second the score changed."""
+    followed = _followed(session, match_id)
+    if SIDE.get(records.get("team")) != followed:
+        raise ValueError("Build the records with --team for the team the match follows.")
+    fps = records["fps"]
+    fresh = {}
+    for index, rally in enumerate(records["rallies"]):
+        seen = [
+            (SIDE[t["team"]], t["skill"], t["grade"])
+            for t in records["touches"]
+            if t["rally"] == index
+        ]
+        key = (rally["set"], round(rally["end_frame"] / fps, 1))
+        fresh[key] = point_call(seen, SIDE[rally["winner"]], followed)
+    reviewed = [r for r in rallies(session, match_id)["rallies"] if r["reviewed"] and r["call"]]
+    paired = [
+        {**r, "model_call": fresh[key]}
+        for r in reviewed
+        if (key := (r["set"], round(r["end_sec"], 1))) in fresh
+    ]
+    by_set: dict[str, dict[str, int]] = {}
+    for rally in paired:
+        tally = by_set.setdefault(str(rally["set"]), {"compared": 0, "agreed": 0})
+        tally["compared"] += 1
+        tally["agreed"] += rally["call"] == rally["model_call"]
+    found = agreement(paired)
+    return {
+        "reviewed": len(reviewed),
+        "compared": len(paired),
+        "agreed": found["agreed"],
+        "by_set": by_set,
+        "model_call_to_reviewed_call": found["model_call_to_reviewed_call"],
     }
 
 

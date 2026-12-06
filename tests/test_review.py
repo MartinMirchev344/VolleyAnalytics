@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from volleyanalytics.models import Match, Rally, Team, Touch
 from volleyanalytics.review import (
     ReviewServer,
+    check_calls,
     decide,
     options,
     point_call,
@@ -160,6 +161,41 @@ def test_decisions_regrade_touches_and_can_be_undone(database):
 
         with pytest.raises(ValueError, match="one of"):
             decide(session, match.id, r2.id, "kill")  # they won r2
+
+
+@pytest.mark.integration
+def test_fresh_records_are_checked_against_the_reviewed_calls(database):
+    with Session(database) as session, session.begin():
+        match = _followed_match(session)
+        won = _model_rally(session, match, 1, "away", "away", [("attack", "kill", 25)])
+        lost = _model_rally(session, match, 2, "home", "home", [("attack", "in_play", 45)])
+        _model_rally(session, match, 3, "home", "home", [])  # not reviewed
+        decide(session, match.id, won.id, "kill")
+        decide(session, match.id, lost.id, "attack_error")
+
+        def touch(rally, grade):
+            return {"rally": rally, "team": "guest", "skill": "attack", "grade": grade}
+
+        records = {
+            "fps": 30.0,
+            "team": "guest",
+            "rallies": [
+                {"set": 1, "end_frame": 35 * 30, "winner": "guest"},
+                {"set": 1, "end_frame": 55 * 30, "winner": "home"},
+                {"set": 1, "end_frame": 75 * 30, "winner": "home"},
+                {"set": 2, "end_frame": 35 * 30, "winner": "home"},  # no such rally stored
+            ],
+            "touches": [touch(0, "kill"), touch(1, "in_play")],
+        }
+        assert check_calls(session, match.id, records) == {
+            "reviewed": 2,
+            "compared": 2,
+            "agreed": 1,
+            "by_set": {"1": {"compared": 2, "agreed": 1}},
+            "model_call_to_reviewed_call": {"their_play": {"attack_error": 1}},
+        }
+        with pytest.raises(ValueError, match="--team"):
+            check_calls(session, match.id, records | {"team": "home"})
 
 
 @pytest.mark.integration

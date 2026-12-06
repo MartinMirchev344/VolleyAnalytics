@@ -191,13 +191,19 @@ def build_parser() -> argparse.ArgumentParser:
     box.add_argument("--home-team", required=True, help="Team on the scoreboard's home panel")
     box.add_argument("--away-team", required=True, help="Team on the scoreboard's guest panel")
     box.add_argument("--competition")
-    box.add_argument(
+    store = box.add_mutually_exclusive_group()
+    store.add_argument(
         "--replace-match",
         type=UUID,
         help="Replace this match's machine records and teams (refused if any were reviewed)",
     )
-    box.add_argument(
+    store.add_argument(
         "--dry-run", action="store_true", help="Print what would be stored; touch no database"
+    )
+    store.add_argument(
+        "--check-match",
+        type=UUID,
+        help="Store nothing; compare the point calls with this match's reviewed calls",
     )
     train = commands.add_parser(
         "train", help="Fine-tune a licensed detector on a YOLO dataset (writes a model manifest)"
@@ -448,7 +454,13 @@ def main(argv: list[str] | None = None) -> int:
                 team=args.team,
             )
             result = summary(records)
-            if not args.dry_run:
+            if args.check_match:
+                from volleyanalytics.db import session_scope
+                from volleyanalytics.review import check_calls
+
+                with session_scope() as session:
+                    result = check_calls(session, args.check_match, records)
+            elif not args.dry_run:
                 from volleyanalytics.db import session_scope
 
                 with session_scope() as session:

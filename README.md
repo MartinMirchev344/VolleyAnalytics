@@ -214,6 +214,9 @@ opponent's play. The decision is stored on the team's touches (a changed model t
 keeps its own grade in `model_grade`; a touch the model missed is added with source
 `human`), so `stats --reviewed-only` gives the reviewed box score. The page counts how
 often the model called the point right; `--summary` prints that, with the mix-ups.
+To measure a change to the models or rules against those reviews, run `match-import`
+with `--check-match <match-uuid>` (and the `--team` the match follows): it stores
+nothing and prints how often the fresh calls agree with the reviewed ones, per set.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics review --match-id <match-uuid>

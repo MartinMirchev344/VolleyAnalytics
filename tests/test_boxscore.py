@@ -10,6 +10,7 @@ from volleyanalytics.boxscore import (
     detection_spans,
     grade_errors,
     import_box_score,
+    infer_endings,
     match_rallies,
     match_touches,
     summary,
@@ -145,6 +146,7 @@ def test_touches_are_graded_by_the_rally_outcome():
     assert near["by_set"] == {1: "guest", 2: "home"}
     assert _graded(touches) == [
         (0, "guest", "block", "touch"),
+        (0, "home", "attack", "kill"),  # unseen: home won past guest's block
         (1, "home", "serve", "in_play"),  # the scoreboard says home served rally 2
         (1, "guest", "reception", "ok"),
         (1, "guest", "set", "good"),
@@ -178,11 +180,11 @@ def test_import_stores_rallies_and_touches_for_the_box_score(database):
         )
         session.commit()
         report = match_report(session, stored["match_id"])
-    assert stored["rallies"] == 4 and stored["touches"] == 8
+    assert stored["rallies"] == 4 and stored["touches"] == 9
     assert report["match"]["followed_side"] == "away"  # the guest panel's team
     assert [(s["home_points"], s["away_points"]) for s in report["sets"]] == [(2, 1), (0, 1)]
     assert report["team_totals"]["away"]["attack"]["kills"] == 1
-    assert report["records"]["unreviewed_touches"] == 8
+    assert report["records"]["unreviewed_touches"] == 9
     assert report["team_totals"]["home"]["serve"]["total"] == 1  # from the scoreboard
 
     # A rerun replaces the match's machine records (and its teams, here swapped), never
@@ -197,9 +199,9 @@ def test_import_stores_rallies_and_touches_for_the_box_score(database):
             replace_match=UUID(stored["match_id"]),
         )
         session.commit()
-        assert again["replaced"] == {"touches": 8, "rallies": 4}
+        assert again["replaced"] == {"touches": 9, "rallies": 4}
         report = match_report(session, stored["match_id"])
-        assert report["records"]["touches"] == 8
+        assert report["records"]["touches"] == 9
         assert (report["match"]["home_team"], report["match"]["away_team"]) == (
             "Away Club",
             "Home Club",
@@ -276,3 +278,68 @@ def test_a_lost_serve_or_attack_is_an_error_when_the_ball_never_comes_back():
     grade_errors(rallies, touches, inside, FPS)
     assert [t["grade"] for t in touches] == ["error", "blocked", "in_play", "in_play", "in_play"]
     grade_errors(rallies, touches, {}, FPS)  # no ball seen at all: nothing changes
+
+
+def test_a_missed_ending_is_inferred_from_the_last_touch_seen():
+    # Guest plays near in set 1. Each rally: (server, winner, touches seen in order).
+    plays = [
+        ("home", "guest", [("guest", "reception"), ("guest", "set")]),  # its attack won
+        ("home", "home", [("guest", "reception"), ("guest", "set")]),  # its attack lost
+        ("guest", "guest", [("home", "attack"), ("home", "block")]),  # beat home's block
+        ("guest", "home", [("guest", "serve"), ("home", "reception")]),  # served out
+        ("home", "home", [("guest", "attack"), ("home", "dig")]),  # attacked out
+        ("home", "home", [("guest", "set"), ("home", "dig")]),  # unseen attack out
+        ("guest", "home", [("guest", "serve")]),  # nothing after the serve: out
+        ("guest", "home", []),  # nothing seen at all: the scoreboard's serve was out
+        ("guest", "guest", []),  # the server won unseen: no ace is made up
+        ("home", "home", [("home", "serve"), ("guest", "reception")]),  # home's play
+        ("home", "guest", [("guest", "set"), ("guest", "attack")]),  # already decided
+    ]
+    rallies, touches = [], []
+    for index, (server, winner, seen) in enumerate(plays):
+        rallies.append({"set": 1, "server": server, "winner": winner})
+        if not seen or seen[0] != (server, "serve"):
+            touches.append(
+                {
+                    "rally": index,
+                    "team": server,
+                    "skill": "serve",
+                    "grade": "in_play",
+                    "frame": None,
+                    "inferred": True,
+                }
+            )
+        for k, (team, skill) in enumerate(seen):
+            touches.append(
+                {
+                    "rally": index,
+                    "team": team,
+                    "skill": skill,
+                    "grade": "in_play",
+                    "frame": 100 * index + k,
+                    "inferred": False,
+                }
+            )
+    touches[-1]["grade"] = "kill"
+    infer_endings(rallies, touches, {1: "guest"})
+
+    def ending(index):
+        mine = [t for t in touches if t["rally"] == index]
+        decided = [t for t in mine if t["grade"] in ("kill", "error", "ace")]
+        return [(t["team"], t["skill"], t["grade"], t["frame"] is None) for t in decided]
+
+    assert [ending(i) for i in range(len(plays))] == [
+        [("guest", "attack", "kill", True)],
+        [("guest", "attack", "error", True)],
+        [("guest", "attack", "kill", True)],
+        [("guest", "serve", "error", False)],
+        [("guest", "attack", "error", False)],
+        [("guest", "attack", "error", True)],
+        [("guest", "serve", "error", False)],
+        [("guest", "serve", "error", True)],
+        [],
+        [],
+        [("guest", "attack", "kill", False)],
+    ]
+    added = [t for t in touches if t["skill"] == "attack" and t["frame"] is None]
+    assert {t["court_side"] for t in added if t["team"] == "guest"} == {"near"}

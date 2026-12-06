@@ -9,9 +9,10 @@ sets. The ball model runs once and gates both halves.
 
 Grades are left neutral except where the rally outcome decides them: when the last
 touch seen in a rally belongs to the team that won it, that touch is a kill (attack),
-a block point or an ace (serve). With only one half analysed, the other team's touches
-are unseen, so such grades are weaker. Players are not identified, so every touch is
-unattributed.
+a block point or an ace (serve); the ball's path can make a lost serve or attack an
+error; and a rally still undecided is graded from the last touch seen (`infer_endings`).
+With only one half analysed, the other team's touches are unseen, so such grades are
+weaker. Players are not identified, so every touch is unattributed.
 """
 
 import json
@@ -290,13 +291,15 @@ def match_touches(
                     "source": "scoreboard",
                 }
             )
-    touches.sort(key=lambda t: (t["rally"], -1 if t["frame"] is None else t["frame"]))
+    touches.sort(key=_touch_order)
     for index, rally in enumerate(rallies):
         seen = [t for t in touches if t["rally"] == index and not t["inferred"]]
         if seen and seen[-1]["team"] == rally["winner"] and seen[-1]["skill"] in WINNING:
             seen[-1]["grade"] = WINNING[seen[-1]["skill"]]
     inside = _near_half_balls(sides.get("near", []), rules.get("near"), fps)
     grade_errors(rallies, touches, inside, fps)
+    infer_endings(rallies, touches, team_on["near"])
+    touches.sort(key=_touch_order)
     near["checks"] = serve_checks(rallies, events, touches, team_on)
     if team is not None:  # the other team's touches only helped to grade
         touches = [t for t in touches if t["team"] == team]
@@ -360,6 +363,72 @@ def grade_errors(
             last["grade"] = "error"
         elif last["skill"] == "attack" and returned - last["frame"] <= blocked:
             last["grade"] = "blocked"
+
+
+def infer_endings(rallies: list[dict], touches: list[dict], near: dict[int, str]) -> None:
+    """Grade how a rally ended when the model missed the touch that ended it.
+
+    Only in rallies with no deciding grade yet, from the last touch seen (either team)
+    and the scoreboard winner:
+
+    - a team's set: its attack ended the rally, a kill if it won, else an error;
+    - the loser's block touch: the winner's attack beat the block (a kill);
+    - the winner's reception or dig: the loser's serve or attack went out, and the
+      winner only reached for it;
+    - the loser's serve, or no touch seen at all after it: a serve error.
+
+    A missed attack is added (`inferred`, without a frame); an error otherwise grades
+    the loser's own serve or attack. `near` names the near team in each set.
+    """
+    deciding = {"ace", "kill", "point", "error", "blocked"}
+    for index, rally in enumerate(rallies):
+        mine = [t for t in touches if t["rally"] == index]
+        if rally["set"] not in near or any(t["grade"] in deciding for t in mine):
+            continue
+        winner, loser = rally["winner"], other_team(rally["winner"])
+
+        def attack(team: str, grade: str, rally=index, number=rally["set"]) -> None:
+            side = "near" if near[number] == team else "far"
+            touches.append(
+                {
+                    "rally": rally,
+                    "team": team,
+                    "court_side": side,
+                    "skill": "attack",
+                    "grade": grade,
+                    "frame": None,
+                    "confidence": None,
+                    "inferred": True,
+                    "source": "model",
+                }
+            )
+
+        seen = [t for t in mine if not t["inferred"]]
+        last = seen[-1] if seen else None
+        lost = [t for t in mine if t["team"] == loser]
+        serve = next((t for t in lost if t["skill"] == "serve"), None)
+        if last is None or (last["skill"] == "serve" and last["team"] == loser):
+            if serve is not None:
+                serve["grade"] = "error"
+        elif last["skill"] == "set":
+            attack(last["team"], "kill" if last["team"] == winner else "error")
+        elif last["skill"] == "block" and last["team"] == loser:
+            attack(winner, "kill")
+        elif last["skill"] == "reception" and last["team"] == winner:
+            if serve is not None:
+                serve["grade"] = "error"
+        elif last["skill"] == "dig" and last["team"] == winner:
+            if lost and lost[-1]["skill"] == "attack":
+                lost[-1]["grade"] = "error"
+            else:
+                attack(loser, "error")
+
+
+def _touch_order(touch: dict) -> tuple:
+    """Rally order: a serve without a frame comes first, other touches without one last."""
+    if touch["frame"] is None:
+        return (touch["rally"], -1 if touch["skill"] == "serve" else float("inf"))
+    return (touch["rally"], touch["frame"])
 
 
 def serve_checks(

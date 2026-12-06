@@ -189,7 +189,12 @@ scoreboard knows who served every rally, so each rally gets its server's serve e
 when no model saw it (stored with source `scoreboard`, never graded an ace).
 When a near serve or attack is the last touch seen in a rally its team lost, the ball's
 path grades it: no ball back in the near half within 4 s makes it an error, and a ball
-back there within 1.2 s of an attack makes it blocked. `--team home|guest` keeps only
+back there within 1.2 s of an attack makes it blocked. The touch that ends a rally is
+often missed, so a rally still undecided is graded from the last touch seen: after a
+team's set its attack ended the rally (a kill if it won, else an error); a loser's block
+touch means the winner's attack beat the block; the winner's reception or dig means the
+loser's serve or attack went out; and nothing seen after the loser's serve makes the
+serve an error. A missed attack is added without a time. `--team home|guest` keeps only
 that team's touches (the scoreboard panel's name), for a team that follows itself, and
 marks the match as following it: in `stats`, in reviewed rallies and in each set where
 its attacks were seen (it played the near half), its other points then count as opponent

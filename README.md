@@ -103,6 +103,24 @@ AP50, player recall by box height (far-court players are small), and the frames 
 the most errors; `--calibration` adds a second score with the court filter applied, and
 `--side near` limits that score to players on the near half (one team).
 
+`ball-label-export` exports every n-th frame (`--step`, default 2) of short match
+stretches for clicking the centre of the ball in play in Label Studio. Nothing is
+pre-filled, so the clicks do not lean towards a model, and a frame submitted with no
+click means no ball in play was seen. `evaluate-ball-track` measures two methods on those
+frames. The first takes the saved detections alone: the best one at or above
+`--min-confidence` in each frame. The second is the ball track drawn by `render-rally`,
+which drops balls lying still or seen only once, links the rest and fills short gaps.
+For each method it counts the frames where the point lies within `--distance` px of the
+click (default 15), lies further away, or is missing. It also counts the points given
+where no ball was seen, the median error and the longest run of missed frames, and for
+the track, how often a filled-in point was right. Label stretches nothing was tuned on,
+after the method's settings are fixed: the result is then a held-out measurement.
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics ball-label-export --input <match.mp4> --permission-record <permission.json> --span 7:09.3-7:15.3 --span 30:09.9-30:15.9 --output data/labeling/ball-01
+.\.venv\Scripts\python.exe -m volleyanalytics evaluate-ball-track --labels data/labeling/ball-01/export.json --balls outputs/match/near-v1-balls.json
+```
+
 `train` fine-tunes a licensed detector on a YOLO-format dataset (the VolleyVision ball,
 player or actions datasets) and writes a new model folder whose manifest records the base
 model, dataset version and source hash, settings and validation metrics. Trained models

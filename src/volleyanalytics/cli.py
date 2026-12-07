@@ -237,6 +237,23 @@ def build_parser() -> argparse.ArgumentParser:
     clips.add_argument(
         "--clip", action="append", required=True, help="Match time span such as 14:00-17:00"
     )
+    ball_frames = commands.add_parser(
+        "ball-label-export", help="Export frame stretches for clicking the ball in play"
+    )
+    ball_frames.add_argument("--input", type=Path, required=True)
+    ball_frames.add_argument("--permission-record", type=Path, required=True)
+    ball_frames.add_argument("--output", type=Path, required=True, help="New batch folder")
+    ball_frames.add_argument(
+        "--span", action="append", required=True, help="Match time span such as 7:09-7:15"
+    )
+    ball_frames.add_argument("--step", type=int, default=2, help="Every n-th frame")
+    ball_check = commands.add_parser(
+        "evaluate-ball-track", help="Compare saved ball detections with the ball track"
+    )
+    ball_check.add_argument("--labels", type=Path, required=True, help="Ball batch export")
+    ball_check.add_argument("--balls", type=Path, required=True, help="Saved ball detections")
+    ball_check.add_argument("--min-confidence", type=float, default=0.5)
+    ball_check.add_argument("--distance", type=float, default=15.0, help="Pixels")
     layout = commands.add_parser(
         "scoreboard-layout", help="Record where the scoreboard and its panels are"
     )
@@ -657,6 +674,25 @@ def main(argv: list[str] | None = None) -> int:
                 permission=args.permission_record,
                 output=args.output,
                 spans=[parse_span(text) for text in args.clip],
+            )
+        elif args.command == "ball-label-export":
+            from volleyanalytics.labeling import export_ball_frames, parse_span
+
+            result = export_ball_frames(
+                video=args.input,
+                permission=args.permission_record,
+                output=args.output,
+                spans=[parse_span(text) for text in args.span],
+                step=args.step,
+            )
+        elif args.command == "evaluate-ball-track":
+            from volleyanalytics.evaluation import check_ball_track
+
+            result = check_ball_track(
+                labels=args.labels,
+                balls=args.balls,
+                min_confidence=args.min_confidence,
+                distance=args.distance,
             )
         elif args.command == "label-export":
             from volleyanalytics.labeling import export_batch

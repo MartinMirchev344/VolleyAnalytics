@@ -7,6 +7,7 @@ import pytest
 from volleyanalytics.evaluation import (
     average_precision,
     centre_distance,
+    check_ball_track,
     evaluate,
     iou,
     load_labels,
@@ -161,3 +162,67 @@ def test_one_side_needs_a_court_calibration(tmp_path):
             output=tmp_path / "report.json",
             side="near",
         )
+
+
+def _ball_export(path, clicks, recording="match"):
+    """A ball batch export: frame -> (x, y) clicked, None for no ball, or "open" (unlabelled)."""
+    tasks = []
+    for frame, click in clicks.items():
+        task = {"data": {"recording_id": recording, "fps": 10, "frame_index": frame}}
+        if click != "open":
+            if click is None or isinstance(click[0], dict):  # no ball, or raw results
+                result = list(click or [])
+            else:
+                value = {"x": click[0] / 10, "y": click[1] / 5, "keypointlabels": ["ball"]}
+                result = [
+                    {
+                        "type": "keypointlabels",
+                        "original_width": 1000,
+                        "original_height": 500,
+                        "value": value,
+                    }
+                ]
+            task["annotations"] = [{"id": 1, "result": result}]
+        tasks.append(task)
+    path.write_text(json.dumps(tasks), encoding="utf-8")
+    return path
+
+
+def test_ball_track_check_counts_right_wrong_and_missed_frames(tmp_path):
+    truth = {f: (100.0 + 10 * f, 200.0) for f in range(15)}
+    clicks = {**truth, **dict.fromkeys(range(15, 20)), 20: "open"}
+    labels = _ball_export(tmp_path / "export.json", clicks)
+    found = [
+        {"frame_index": f, "centre": list(p), "score": 0.9}
+        for f, p in truth.items()
+        if f not in (6, 7)
+    ]
+    by_frame = {ball["frame_index"]: ball for ball in found}
+    by_frame[10]["score"] = 0.6  # the ball in play scores lower than a spare ball here
+    found.append({"frame_index": 10, "centre": [600.0, 50.0], "score": 0.95})
+    by_frame[12]["centre"] = [240.0, 200.0]  # 20 px off
+    found.append({"frame_index": 16, "centre": [900.0, 600.0], "score": 0.7})  # no ball in play
+    balls = tmp_path / "balls.json"
+    balls.write_text(json.dumps({"recording_id": "match", "clips": [{"balls": found}]}))
+    report = check_ball_track(labels=labels, balls=balls)
+    assert (report["frames_labelled"], report["frames_with_ball"]) == (20, 15)
+    assert report["detections"] == {
+        "right": 11,
+        "wrong_place": 2,
+        "missed": 2,
+        "recall": 0.733,
+        "points_without_ball": 1,
+        "median_error_px": 0.0,
+        "longest_miss_labelled_frames": 2,
+    }
+    track = report["track"]
+    assert (track["right"], track["wrong_place"], track["missed"]) == (14, 1, 0)
+    assert track["filled_in"] == {"frames": 2, "right": 2}
+    assert track["points_without_ball"] == 0 and track["longest_miss_labelled_frames"] == 1
+
+    two = {"type": "keypointlabels", "original_width": 10, "original_height": 10, "value": {}}
+    with pytest.raises(ValueError, match="mark only one"):
+        check_ball_track(labels=_ball_export(tmp_path / "two.json", {3: (two, two)}), balls=balls)
+    other = _ball_export(tmp_path / "other.json", {3: (1.0, 2.0)}, recording="another")
+    with pytest.raises(ValueError, match="another recording"):
+        check_ball_track(labels=other, balls=balls)

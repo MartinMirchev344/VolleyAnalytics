@@ -7,10 +7,12 @@ import pytest
 
 from volleyanalytics.labeling import (
     ACTION_LABELS,
+    BALL_LABEL_CONFIG,
     LABEL_CONFIG,
     LABELS,
     action_label_config,
     export_action_clips,
+    export_ball_frames,
     export_batch,
     label_studio_env,
     parse_clock,
@@ -95,6 +97,29 @@ def test_action_clips_hold_exact_frames(tmp_path):
         )
     with pytest.raises(ValueError, match="new batch"):
         export_action_clips(video=video, permission=permission, output=output, spans=[(0, 1)])
+
+
+def test_ball_frames_are_every_step_th_frame_of_each_span(tmp_path):
+    video, permission = _video_with_permission(tmp_path)
+    output = tmp_path / "ball-01"
+    summary = export_ball_frames(
+        video=video, permission=permission, output=output, spans=[(2.5, 3.0), (0.5, 1.2)], step=2
+    )
+    assert summary["frames"] == 7 and summary["step"] == 2
+    tasks = json.loads((output / "tasks.json").read_text(encoding="utf-8"))
+    assert [t["data"]["frame_index"] for t in tasks] == [5, 7, 9, 11, 25, 27, 29]
+    for task in tasks:
+        data = task["data"]
+        assert data["fps"] == 10 and data["split"] == "test" and "predictions" not in task
+        image = cv2.imread(str(output / "images" / data["image"].split("/")[-1]))
+        assert abs(float(image.mean()) - data["frame_index"] * 6) < 3
+    root = ET.fromstring((output / "label-config.xml").read_text(encoding="utf-8"))
+    assert root.find("KeyPointLabels").find("Label").get("value") == "ball"
+    assert (output / "label-config.xml").read_text(encoding="utf-8") == BALL_LABEL_CONFIG
+    with pytest.raises(ValueError, match="step"):
+        export_ball_frames(
+            video=video, permission=permission, output=tmp_path / "x", spans=[(0, 1)], step=0
+        )
 
 
 def test_sampling_is_spread_reproducible_and_in_range():

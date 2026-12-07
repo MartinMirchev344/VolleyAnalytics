@@ -28,6 +28,17 @@ LABEL_CONFIG = """<View>
 </View>
 """
 
+# The ball in play, one click per frame; nothing is pre-filled, so the labels do not lean
+# towards any model. A frame submitted with no point is a frame with no ball in play seen.
+BALL_LABEL_CONFIG = """<View>
+  <Header value="Click the centre of the ball in play. Submit with no point if it is not seen."/>
+  <Image name="image" value="$image" zoom="true" zoomControl="true"/>
+  <KeyPointLabels name="ball" toName="image" strokeWidth="2">
+    <Label value="ball" background="#f2b632"/>
+  </KeyPointLabels>
+</View>
+"""
+
 
 LABEL_STUDIO = Path(".tools/label-studio-venv/Scripts/label-studio.exe")
 
@@ -151,6 +162,74 @@ def export_action_clips(
         "fps": info.fps,
         "clips": [{"start_frame": a, "end_frame": b} for a, b in frames],
         "labels": list(ACTION_LABELS),
+    }
+    (output / "batch.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    return summary
+
+
+def export_ball_frames(
+    *, video: Path, permission: Path, output: Path, spans: list[tuple[float, float]], step: int
+) -> dict:
+    """Every `step`-th frame of each span, for clicking the ball in play in Label Studio.
+
+    The frames are test frames: label stretches nothing was tuned on, after freezing
+    whatever they will measure.
+    """
+    source = require_video_permission(video, permission)
+    if not spans or step < 1:
+        raise ValueError("Give at least one span and a step of at least one frame.")
+    if output.exists():
+        raise ValueError("Use a new batch directory; earlier batches stay unchanged.")
+    info = inspect_video(video)
+    ranges = []
+    for start, end in sorted(spans):
+        first, last = round(start * info.fps), min(round(end * info.fps), info.frame_count)
+        if first >= last:
+            raise ValueError(f"Span {start}-{end} s lies outside the video.")
+        if ranges and first < ranges[-1][1]:
+            raise ValueError("Spans must not overlap.")
+        ranges.append((first, last))
+    wanted = {index for first, last in ranges for index in range(first, last, step)}
+    images = output / "images"
+    images.mkdir(parents=True)
+    tasks = []
+    capture = open_video(video)
+    try:
+        for index in range(max(wanted) + 1):
+            # grab() decodes without converting, so skipping is cheap and indices stay exact.
+            if not capture.grab():
+                raise ValueError(f"Video ended early at frame {index}.")
+            if index not in wanted:
+                continue
+            ok, frame = capture.retrieve()
+            if not ok:
+                raise ValueError(f"Could not decode frame {index}.")
+            name = f"{source['recording_id']}_f{index:07d}.jpg"
+            cv2.imwrite(str(images / name), frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
+            tasks.append(
+                {
+                    "data": {
+                        "image": f"/data/local-files/?d={output.name}/images/{name}",
+                        "recording_id": source["recording_id"],
+                        "frame_index": index,
+                        "timestamp_sec": round(index / info.fps, 3),
+                        "fps": info.fps,
+                        "split": "test",
+                    }
+                }
+            )
+    finally:
+        capture.release()
+    (output / "tasks.json").write_text(json.dumps(tasks, indent=1) + "\n", encoding="utf-8")
+    (output / "label-config.xml").write_text(BALL_LABEL_CONFIG, encoding="utf-8")
+    summary = {
+        "created_at": datetime.now(UTC).isoformat(),
+        "recording_id": source["recording_id"],
+        "video_sha256": info.sha256,
+        "fps": info.fps,
+        "spans": [{"start_frame": a, "end_frame": b} for a, b in ranges],
+        "step": step,
+        "frames": len(tasks),
     }
     (output / "batch.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return summary

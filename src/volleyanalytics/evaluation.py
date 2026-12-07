@@ -10,6 +10,7 @@ height, which separates far-court players from near ones.
 import json
 import os
 from datetime import UTC, datetime
+from math import hypot
 from pathlib import Path
 
 import cv2
@@ -334,4 +335,121 @@ def evaluate(
         report["detector_with_court_filter"]["net_tolerance_m"] = net_tolerance_m if side else None
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return report
+
+
+def load_ball_points(export_path: Path) -> tuple[dict, dict[int, tuple[float, float] | None]]:
+    """(the batch's recording_id and fps, frame -> clicked ball centre in pixels or None).
+
+    None is a frame submitted with no point: no ball in play seen. Frames nobody has
+    labelled yet are left out, so they cannot count as frames without a ball.
+    """
+    tasks = json.loads(export_path.read_text(encoding="utf-8"))
+    if not isinstance(tasks, list):
+        raise ValueError("Expected a Label Studio JSON export (a list of tasks).")
+    points, sources = {}, set()
+    for task in tasks:
+        data = task.get("data", {})
+        sources.add((data.get("recording_id"), data.get("fps")))
+        annotations = [a for a in task.get("annotations", []) if not a.get("was_cancelled")]
+        if not annotations:
+            continue
+        latest = max(annotations, key=lambda a: (a.get("updated_at") or "", a.get("id") or 0))
+        clicks = [r for r in latest.get("result", []) if r.get("type") == "keypointlabels"]
+        frame = data["frame_index"]
+        if len(clicks) > 1:
+            raise ValueError(f"Frame {frame} has {len(clicks)} balls marked; mark only one.")
+        if clicks:
+            value = clicks[0]["value"]
+            width, height = clicks[0]["original_width"], clicks[0]["original_height"]
+            points[frame] = (value["x"] * width / 100, value["y"] * height / 100)
+        else:
+            points[frame] = None
+    recording_id, fps = sources.pop() if len(sources) == 1 else (None, None)
+    if recording_id is None or not fps:
+        raise ValueError("The export must come from one ball batch (one recording and fps).")
+    return {"recording_id": recording_id, "fps": fps}, points
+
+
+def check_ball_track(
+    *, labels: Path, balls: Path, min_confidence: float = 0.5, distance: float = 15.0
+) -> dict:
+    """The saved ball detections alone against the ball track, on clicked frames.
+
+    "detections" takes the best-scoring detection at or above `min_confidence` in each
+    frame; "track" is `showcase.track_ball` on the moving balls among them. A frame's
+    point is right within `distance` px of the click. The longest miss is the longest
+    run of labelled frames with the ball seen but no right point.
+    """
+    from volleyanalytics.actions import moving_balls
+    from volleyanalytics.showcase import BALL_MARGIN_SEC, FILL_FRAMES, STEP_PX, track_ball
+
+    batch, points = load_ball_points(labels)
+    if not points:
+        raise ValueError("No frame of the export has been labelled yet.")
+    saved = json.loads(balls.read_text(encoding="utf-8"))
+    if saved.get("recording_id") != batch["recording_id"]:
+        raise ValueError("The ball detections come from another recording than the labels.")
+    fps = batch["fps"]
+    margin = round(BALL_MARGIN_SEC * fps)
+    frames = sorted(points)
+    near = {f + offset for f in frames for offset in range(-margin, margin + 1)}
+    candidates = [b for clip in saved["clips"] for b in clip["balls"] if b["frame_index"] in near]
+    best: dict[int, dict] = {}
+    for ball in candidates:
+        if ball["score"] >= min_confidence and (
+            ball["frame_index"] not in best or ball["score"] > best[ball["frame_index"]]["score"]
+        ):
+            best[ball["frame_index"]] = ball
+    tracked = track_ball(moving_balls(candidates, min_confidence, fps))
+    methods = {
+        "detections": {f: (*b["centre"], True) for f, b in best.items()},
+        "track": {f: (p.x, p.y, p.seen) for f, p in tracked.items()},
+    }
+    seen = [f for f in frames if points[f] is not None]
+    unseen = [f for f in frames if points[f] is None]
+    report = {
+        "created_at": datetime.now(UTC).isoformat(),
+        "labels": str(labels),
+        "balls": str(balls),
+        "recording_id": batch["recording_id"],
+        "min_confidence": min_confidence,
+        "distance_px": distance,
+        "tracker": {"step_px": STEP_PX, "fill_frames": FILL_FRAMES},
+        "frames_labelled": len(frames),
+        "frames_with_ball": len(seen),
+        "frames_without_ball": len(unseen),
+    }
+    for name, found in methods.items():
+        right, wrong, missed, errors, run, longest = 0, 0, 0, [], 0, 0
+        filled = {"frames": 0, "right": 0}
+        for frame in seen:
+            point = found.get(frame)
+            error = (
+                None
+                if point is None
+                else hypot(*(a - b for a, b in zip(points[frame], point[:2], strict=True)))
+            )
+            ok = error is not None and error <= distance
+            right, wrong = right + ok, wrong + (error is not None and not ok)
+            missed += error is None
+            if ok:
+                errors.append(error)
+            if point is not None and not point[2]:
+                filled["frames"] += 1
+                filled["right"] += ok
+            run = 0 if ok else run + 1
+            longest = max(longest, run)
+        errors.sort()
+        report[name] = {
+            "right": right,
+            "wrong_place": wrong,
+            "missed": missed,
+            "recall": round(right / len(seen), 3) if seen else None,
+            "points_without_ball": sum(found.get(f) is not None for f in unseen),
+            "median_error_px": round(errors[len(errors) // 2], 1) if errors else None,
+            "longest_miss_labelled_frames": longest,
+        }
+        if name == "track":
+            report[name]["filled_in"] = filled
     return report

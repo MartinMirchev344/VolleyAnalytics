@@ -297,6 +297,28 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print how often the model called the point right, and start no page",
     )
+    render = commands.add_parser(
+        "render-rally",
+        help="Render one rally with players, ball, touches and the point (for private viewing)",
+    )
+    render.add_argument("--match-id", type=UUID, required=True)
+    render.add_argument("--set", type=int, required=True)
+    render.add_argument("--rally", type=int, required=True, help="Rally number in the set")
+    render.add_argument("--permission-record", type=Path, required=True)
+    render.add_argument("--player-model-manifest", type=Path, required=True)
+    render.add_argument("--config", type=Path, default=Path("configs/players.yaml"))
+    render.add_argument(
+        "--calibration", type=Path, required=True, help="Court calibration for the rally's time"
+    )
+    render.add_argument("--balls", type=Path, required=True, help="Saved ball detections")
+    render.add_argument(
+        "--detections", type=Path, nargs="+", required=True, help="Saved action detections"
+    )
+    render.add_argument("--ball-min-confidence", type=float, default=0.5)
+    render.add_argument("--start-sec", type=float, help="Default: a few seconds before a touch")
+    render.add_argument("--end-sec", type=float, help="Default: just after the score changed")
+    render.add_argument("--output", type=Path, required=True)
+    render.add_argument("--device", default="cpu", help="cpu or CUDA device index (e.g. 0)")
     return parser
 
 
@@ -584,6 +606,34 @@ def main(argv: list[str] | None = None) -> int:
 
             with session_scope() as session:
                 result = rallies(session, args.match_id)["agreement"]
+        elif args.command == "render-rally":
+            from volleyanalytics.db import session_scope
+            from volleyanalytics.review import match_video
+            from volleyanalytics.showcase import rally_context, render_rally
+
+            with session_scope() as session:
+                context = rally_context(session, args.match_id, args.set, args.rally)
+                video = match_video(session, args.match_id)
+            result = render_rally(
+                video=video,
+                permission=args.permission_record,
+                context=context,
+                player_manifest=args.player_model_manifest,
+                config_path=args.config,
+                calibration_path=args.calibration,
+                balls_path=args.balls,
+                detections_paths=args.detections,
+                output=args.output,
+                ball_min_confidence=args.ball_min_confidence,
+                start_sec=args.start_sec,
+                end_sec=args.end_sec,
+                device=args.device,
+            )
+            result = {
+                key: result[key]
+                for key in ("status", "window", "frames_processed", "elapsed_sec", "ball")
+                if key in result
+            } | {"output": str(args.output)}
         elif args.command == "label-actions-export":
             from volleyanalytics.labeling import export_action_clips, parse_span
 

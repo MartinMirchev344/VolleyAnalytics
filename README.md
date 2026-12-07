@@ -235,6 +235,22 @@ nothing and prints how often the fresh calls agree with the reviewed ones, per s
 .\.venv\Scripts\python.exe -m volleyanalytics review --match-id <match-uuid> --summary
 ```
 
+`render-rally` puts one rally on video with everything known about it. It tracks the
+players afresh, colouring those on the followed team's half. It links the saved ball
+detections into a path, drawn hollow where a short gap is filled in. It boxes each touch
+the model saw on the player it saw doing it. It lists the team's stored touches as they
+happen, shows the score and how the point was won (reviewed or the model's call), and
+counts the team's points so far in the set. The render runs from 4 s before the first
+touch to 3 s after the touch that decided the point, or to just after the score change.
+`--start-sec` and `--end-sec` set another window. Use the court calibration that covers
+the rally. The video's own permission record governs the render. Every frame is marked
+private with the footage's split, and `run.json` records the inputs, models and
+limitations.
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics render-rally --match-id <match-uuid> --set 3 --rally 18 --permission-record <permission.json> --player-model-manifest data/models/<player-model>/model.json --calibration <court-b.json> --balls outputs/match/near-v1-balls.json --detections outputs/match/near-v1.json outputs/match/far-v1.json --device 0 --output outputs/showcase/<name>
+```
+
 ## Checks
 
 ```powershell

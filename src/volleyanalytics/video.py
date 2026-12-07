@@ -115,3 +115,26 @@ def iter_frames(path: Path, start_sec: float, end_sec: float) -> Iterator[Frame]
             index += 1
     finally:
         capture.release()
+
+
+def frames_between(path: Path, first: int, end: int) -> Iterator[tuple[int, np.ndarray]]:
+    """(index, image) for frames first to end - 1.
+
+    Earlier frames are only grabbed, in order, so the indices match every other
+    sequential pass over the video; backend seeking can land on another frame.
+    """
+    if not 0 <= first < end:
+        raise ValueError("Frame range must satisfy 0 <= first < end.")
+    capture = open_video(path)
+    try:
+        for index in range(end):
+            if not capture.grab():
+                raise ValueError(f"Video ended early at frame {index}.")
+            if index < first:
+                continue
+            ok, image = capture.retrieve()
+            if not ok:
+                raise ValueError(f"Could not decode frame {index}.")
+            yield index, image
+    finally:
+        capture.release()

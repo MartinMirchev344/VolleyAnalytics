@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import pytest
 
-from volleyanalytics.video import inspect_video, iter_frames, reference_frame
+from volleyanalytics.video import frames_between, inspect_video, iter_frames, reference_frame
 
 
 @pytest.fixture
@@ -25,6 +25,16 @@ def test_metadata_and_source_frame_indices(synthetic_video):
     assert [frame.index for frame in frames] == [2, 3, 4]
     assert [frame.timestamp_sec for frame in frames] == pytest.approx([0.2, 0.3, 0.4])
     assert reference_frame(synthetic_video, 3).mean() == pytest.approx(60, abs=2)
+
+
+def test_frames_between_keep_source_indices(synthetic_video):
+    frames = list(frames_between(synthetic_video, 3, 5))
+    assert [index for index, _ in frames] == [3, 4]
+    assert [image.mean() for _, image in frames] == pytest.approx([60, 80], abs=2)
+    with pytest.raises(ValueError, match="ended early"):
+        list(frames_between(synthetic_video, 8, 12))
+    with pytest.raises(ValueError, match="range"):
+        list(frames_between(synthetic_video, 5, 5))
 
 
 def test_missing_corrupt_and_out_of_range_video(tmp_path, synthetic_video):

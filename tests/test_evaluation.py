@@ -221,9 +221,24 @@ def test_ball_track_check_counts_right_wrong_and_missed_frames(tmp_path):
     assert track["filled_in"] == {"frames": 2, "right": 2}
     assert track["points_without_ball"] == 0 and track["longest_miss_labelled_frames"] == 1
 
+    assert report["track_unmasked"] == track and report["fixed_spots"] == []
+
     two = {"type": "keypointlabels", "original_width": 10, "original_height": 10, "value": {}}
     with pytest.raises(ValueError, match="mark only one"):
         check_ball_track(labels=_ball_export(tmp_path / "two.json", {3: (two, two)}), balls=balls)
     other = _ball_export(tmp_path / "other.json", {3: (1.0, 2.0)}, recording="another")
     with pytest.raises(ValueError, match="another recording"):
         check_ball_track(labels=other, balls=balls)
+
+
+def test_ball_track_check_drops_fixed_spots_only_from_the_track(tmp_path):
+    labels = _ball_export(tmp_path / "export.json", dict.fromkeys(range(10)))  # no ball seen
+    logo = [{"frame_index": f, "centre": [40.0, 30.0], "score": 0.9} for f in (4, 5)]
+    logo += [{"frame_index": f, "centre": [40.0, 30.0], "score": 0.9} for f in range(100, 800)]
+    balls = tmp_path / "balls.json"
+    balls.write_text(json.dumps({"recording_id": "match", "clips": [{"balls": logo}]}))
+    report = check_ball_track(labels=labels, balls=balls)
+    assert report["fixed_spots"] == [(40.0, 30.0)]
+    assert report["track_unmasked"]["points_without_ball"] == 2
+    assert report["track"]["points_without_ball"] == 0
+    assert report["detections"]["points_without_ball"] == 2

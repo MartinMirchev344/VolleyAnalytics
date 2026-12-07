@@ -378,11 +378,13 @@ def check_ball_track(
     """The saved ball detections alone against the ball track, on clicked frames.
 
     "detections" takes the best-scoring detection at or above `min_confidence` in each
-    frame; "track" is `showcase.track_ball` on the moving balls among them. A frame's
-    point is right within `distance` px of the click. The longest miss is the longest
-    run of labelled frames with the ball seen but no right point.
+    frame; "track" is `showcase.track_ball` on the moving balls among them, once the
+    recording's fixed spots (`actions.fixed_spots`) are dropped, as `render-rally` draws
+    it; "track_unmasked" keeps the fixed spots. A frame's point is right within
+    `distance` px of the click. The longest miss is the longest run of labelled frames
+    with the ball seen but no right point.
     """
-    from volleyanalytics.actions import moving_balls
+    from volleyanalytics.actions import fixed_spots, moving_balls
     from volleyanalytics.showcase import BALL_MARGIN_SEC, FILL_FRAMES, STEP_PX, track_ball
 
     batch, points = load_ball_points(labels)
@@ -402,11 +404,11 @@ def check_ball_track(
             ball["frame_index"] not in best or ball["score"] > best[ball["frame_index"]]["score"]
         ):
             best[ball["frame_index"]] = ball
-    tracked = track_ball(moving_balls(candidates, min_confidence, fps))
-    methods = {
-        "detections": {f: (*b["centre"], True) for f, b in best.items()},
-        "track": {f: (p.x, p.y, p.seen) for f, p in tracked.items()},
-    }
+    spots = fixed_spots([b for clip in saved["clips"] for b in clip["balls"]], min_confidence, fps)
+    methods = {"detections": {f: (*b["centre"], True) for f, b in best.items()}}
+    for name, fixed in [("track", spots), ("track_unmasked", ())]:
+        tracked = track_ball(moving_balls(candidates, min_confidence, fps, fixed))
+        methods[name] = {f: (p.x, p.y, p.seen) for f, p in tracked.items()}
     seen = [f for f in frames if points[f] is not None]
     unseen = [f for f in frames if points[f] is None]
     report = {
@@ -417,6 +419,7 @@ def check_ball_track(
         "min_confidence": min_confidence,
         "distance_px": distance,
         "tracker": {"step_px": STEP_PX, "fill_frames": FILL_FRAMES},
+        "fixed_spots": spots,
         "frames_labelled": len(frames),
         "frames_with_ball": len(seen),
         "frames_without_ball": len(unseen),
@@ -451,6 +454,6 @@ def check_ball_track(
             "median_error_px": round(errors[len(errors) // 2], 1) if errors else None,
             "longest_miss_labelled_frames": longest,
         }
-        if name == "track":
+        if name != "detections":
             report[name]["filled_in"] = filled
     return report

@@ -7,6 +7,7 @@ from volleyanalytics.actions import (
     EventRules,
     _calibration_for,
     evaluate_actions,
+    fixed_spots,
     group_events,
     load_action_marks,
     moving_balls,
@@ -215,6 +216,21 @@ def test_only_a_moving_ball_counts():
     moving = moving_balls(flight + spare + lone + faint, min_confidence=0.3, fps=30)
     assert all(points == [(100 + 20 * f, 300)] for f, points in moving.items())
     assert sorted(moving) == list(range(30))
+
+
+def test_a_fixed_spot_drops_a_crest_that_slips_past_the_stillness_check():
+    # A crest the detector fires on in two short bursts over a long recording.
+    crest = [_ball(f, 540 + (f % 3), 203) for f in [*range(0, 1500), *range(3000, 3500)]]
+    crest += [_ball(f, 540, 204) for f in (4002, 4003)]  # too short to look still
+    flight = [_ball(f, 100 + 20 * (f - 4000), 300) for f in range(4000, 4030)]
+    held = [_ball(f, 900, 700) for f in range(5000, 5100)]  # a minute is far longer
+    balls = crest + flight + held
+    assert fixed_spots(balls, min_confidence=0.3, fps=30) == [(541.0, 203.0)]
+    leaks = moving_balls(balls, min_confidence=0.3, fps=30)
+    assert (540, 204) in leaks[4002]
+    moving = moving_balls(balls, 0.3, 30, fixed_spots(balls, 0.3, 30))
+    assert sorted(moving) == list(range(4000, 4030))
+    assert all(len(points) == 1 for points in moving.values())
 
 
 def test_ball_gate_keeps_actions_the_ball_reaches():

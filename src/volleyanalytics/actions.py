@@ -82,14 +82,51 @@ STATIC_SEC = 0.5
 # A ball in play is seen again nearby within a few frames; isolated hits are noise.
 TRACK_FRAMES = 3
 TRACK_PX = 150.0
+# A spot where a ball is detected for over FIXED_SEC in all is part of the picture (a
+# crest or logo), not a ball: the ball in play never stays put that long.
+FIXED_SEC = 60.0
+FIXED_CELL_PX = 2 * STATIC_PX
 
 
-def moving_balls(balls: list[dict], min_confidence: float, fps: float) -> dict[int, list]:
-    """Ball centres per frame, keeping only balls that move like the ball in play."""
-    by_frame: dict[int, list[tuple[float, float]]] = {}
+def fixed_spots(balls: list[dict], min_confidence: float, fps: float) -> list[tuple[float, float]]:
+    """Centres of the spots where a ball is detected for over FIXED_SEC across `balls`.
+
+    Pass every saved detection of a recording. A crest the detector fires on only now
+    and then can slip past the stillness check in `moving_balls`, but not past this.
+    """
+    cells: dict[tuple[int, int], list[tuple[float, float]]] = {}
     for ball in balls:
         if ball["score"] >= min_confidence:
-            by_frame.setdefault(ball["frame_index"], []).append(tuple(ball["centre"]))
+            x, y = ball["centre"]
+            cell = (int(x // FIXED_CELL_PX), int(y // FIXED_CELL_PX))
+            cells.setdefault(cell, []).append((x, y))
+    return sorted(
+        (
+            round(sum(x for x, _ in points) / len(points), 1),
+            round(sum(y for _, y in points) / len(points), 1),
+        )
+        for points in cells.values()
+        if len(points) > FIXED_SEC * fps
+    )
+
+
+def moving_balls(
+    balls: list[dict],
+    min_confidence: float,
+    fps: float,
+    fixed: list[tuple[float, float]] | tuple = (),
+) -> dict[int, list]:
+    """Ball centres per frame, keeping only balls that move like the ball in play.
+
+    Balls within STATIC_PX of a `fixed` spot (see `fixed_spots`) are dropped first.
+    """
+    by_frame: dict[int, list[tuple[float, float]]] = {}
+    for ball in balls:
+        x, y = ball["centre"]
+        if ball["score"] >= min_confidence and not any(
+            (x - fx) ** 2 + (y - fy) ** 2 <= STATIC_PX**2 for fx, fy in fixed
+        ):
+            by_frame.setdefault(ball["frame_index"], []).append((x, y))
 
     def seen_near(frames, point, radius) -> bool:
         return any(

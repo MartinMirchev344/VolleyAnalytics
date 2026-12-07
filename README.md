@@ -109,7 +109,10 @@ pre-filled, so the clicks do not lean towards a model, and a frame submitted wit
 click means no ball in play was seen. `evaluate-ball-track` measures two methods on those
 frames. The first takes the saved detections alone: the best one at or above
 `--min-confidence` in each frame. The second is the ball track drawn by `render-rally`,
-which drops balls lying still or seen only once, links the rest and fills short gaps.
+which drops balls lying still or seen only once, links the rest and fills short gaps. It
+first drops fixed spots: places where a ball is detected for over a minute across the
+whole recording, such as a crest in the picture. The report lists them and also gives the
+track without that step (`track_unmasked`).
 For each method it counts the frames where the point lies within `--distance` px of the
 click (default 15), lies further away, or is missing. It also counts the points given
 where no ball was seen, the median error and the longest run of missed frames, and for

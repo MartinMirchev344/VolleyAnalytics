@@ -25,7 +25,7 @@ import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from volleyanalytics.actions import SKILL_TO_CLASS, moving_balls
+from volleyanalytics.actions import SKILL_TO_CLASS, fixed_spots, moving_balls
 from volleyanalytics.baseline import _tracker_config
 from volleyanalytics.calibration import CourtCalibration
 from volleyanalytics.models import Touch
@@ -455,7 +455,9 @@ def render_rally(
         for ball in clip["balls"]
         if first - margin <= ball["frame_index"] < end + margin
     ]
-    path = track_ball(moving_balls(candidates, ball_min_confidence, fps))
+    every_ball = [ball for clip in balls["clips"] for ball in clip["balls"]]
+    spots = fixed_spots(every_ball, ball_min_confidence, fps)
+    path = track_ball(moving_balls(candidates, ball_min_confidence, fps, spots))
     boxes = touch_boxes(touches, saved, fps)
     halves = Counter(found["half"] for found in boxes.values() if found["half"])
     for touch in touches:
@@ -534,6 +536,7 @@ def render_rally(
             "min_confidence": ball_min_confidence,
             "step_px": STEP_PX,
             "fill_frames": FILL_FRAMES,
+            "fixed_spots": spots,
             "frames_seen": sum(p.seen and first <= f < end for f, p in path.items()),
             "frames_filled": sum(not p.seen and first <= f < end for f, p in path.items()),
         },

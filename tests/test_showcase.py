@@ -190,7 +190,8 @@ def test_render_draws_the_rally_and_records_what_went_in(tmp_path):
     }
     saved = json.loads((output / "run.json").read_text(encoding="utf-8"))
     assert saved["touch_boxes"] == {"1": "near"}
-    assert saved["ball"]["frames_seen"] == 5 and saved["split"] == "development"
+    assert saved["ball"]["frames_seen"] == 5 and saved["ball"]["fixed_spots"] == []
+    assert saved["split"] == "development"
     assert saved["tuned_on"] == [
         {"export": str(labels), "moments": 1, "inside_window": 0, "nearest_sec": 2.0}
     ]

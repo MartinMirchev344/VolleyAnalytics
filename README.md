@@ -6,15 +6,23 @@ volleyball-specific ball detector, candidate action events, and human-reviewed
 scoring. Raw footage and generated video stay in local storage; PostgreSQL stores
 metadata, predictions, and reviews.
 
-## Current milestone
+## Status
 
-Week 1 provides video inspection, normalized manual polygon calibration,
-permission-checked independent detector trials, environment diagnostics, PostgreSQL
-with Alembic migrations, source-video registration, and the match statistics
-database. This is not yet the integrated showcase pipeline.
-No real footage, model weights, training results, or volleyball accuracy measurements
-are included. Ball motion tracking, temporal action events, and scoring review arrive
-in later milestones.
+The pipeline runs end to end on one permitted match: Pirin Razlog vs Metalurg Pernik
+(U20). The video is 78 minutes from one fixed camera behind an end line, and the
+pipeline follows Metalurg Pernik.
+- **Box score:** the pipeline reads the hall scoreboard and detects actions on both halves
+  of the court and the ball. From these it builds an AI box score in PostgreSQL
+  (`match-detect`, `match-import`, `stats`).
+- **Point review:** a person checks how each point was won on a local page (`review`).
+  All 128 points of the match are reviewed.
+- **Rally render:** `render-rally` shows one rally with tracked players, the ball path,
+  the touches the model saw and the point. The showcase rally is set 1 #10, a 7:3 kill
+  at 7:06.8–7:16.5.
+
+There is no second match yet, so every number below comes from this one recording. Its
+permission record allows private development and evaluation only, so no footage, frames
+or rendered video are published.
 
 ## Quick start
 
@@ -271,8 +279,61 @@ exports that were used that way with `--tuned-on`, and `run.json` says, for each
 many labelled moments fall inside the window and how close the nearest one comes.
 
 ```powershell
-.\.venv\Scripts\python.exe -m volleyanalytics render-rally --match-id <match-uuid> --set 3 --rally 18 --permission-record <permission.json> --player-model-manifest data/models/<player-model>/model.json --calibration <court-b.json> --balls outputs/match/near-v1-balls.json --detections outputs/match/near-v1.json outputs/match/far-v1.json --tuned-on data/labeling/<batch>/export.json --device 0 --output outputs/showcase/<name>
+.\.venv\Scripts\python.exe -m volleyanalytics render-rally --match-id <match-uuid> --set 1 --rally 10 --permission-record <permission.json> --player-model-manifest data/models/<player-model>/model.json --calibration <court-a.json> --balls outputs/match/near-v1-balls.json --detections outputs/match/near-v1.json outputs/match/far-v1.json --tuned-on data/labeling/<batch>/export.json --device 0 --output outputs/showcase/<name>
 ```
+
+## Measured results
+
+Labels were made by a person on frames or clips from the match. Each result has one of
+four kinds:
+- **Held out:** labelled after the method was fixed, on moments nothing was tuned on.
+- **Chosen on:** the labels picked between models but trained nothing.
+- **In-sample:** the method was tuned on the same labels, so the figure is optimistic.
+- **Hardware:** a timing run, not a measurement against labels.
+
+| Part | Labels | Kind | Result |
+|---|---|---|---|
+| Player detection, near team: COCO YOLO26m at 960 px, wide playable area | 44 frames after the camera move | Chosen on | Recall 0.88, precision 0.73, AP50 0.74. VolleyVision players model at 1280 px: 0.70, 0.64 and 0.66. With a court-only filter: precision 0.87, recall 0.79 |
+| Player tracking: ByteTrack, tuned settings | One 15 s rally (30:19–30:34) | In-sample, with no true IDs | 36–39 track IDs; 8–9 tracks last the whole rally |
+| Ball detection: YOLO26m fine-tuned on VolleyVision volleyball_v2, at 960 px | The same 44 frames, 11 balls in play | Chosen on | 11 of 11 within 15 px. 23 other detections, mostly real spare balls and a crest on the wall |
+| Ball track, batch 1 | Set 1 #10, 180 frames | Held out | Detections and track both find all 82 visible balls (median error 1.2 px). On 98 frames with no ball in play, raw detections give 81 points and the track 13 |
+| Ball track, batch 2 | Four rallies from all three sets, 240 frames | Held out | The track finds the ball in play in 208 of 218 frames (95.4%), raw detections in 202 (92.7%). Median error 1.3 px. Longest miss: 3 labelled frames for the track, 5 for raw detections (every 4th frame was labelled). 18 of 20 filled-in points are right |
+| Actions, near half, as events within 0.5 s | Three 3-minute stretches, 44 marked touches | Held out | Precision 0.65, recall 0.55. Serve 9 of 10, set 9/9, attack 4/9, block 2/6, reception, dig and freeball 0/10 |
+| The same, with the later rules: blocks from 2 frames, touches named from the scoreboard | The same | In-sample | Precision 0.74, recall 0.66. Reception 4 of 6 |
+| Scoreboard reading | 113 typed moments, 5-fold cross-validation | Held out in each fold | 105 of 113 exact (93%). Home digits 99%, guest digits 94% |
+| Point calls (how each point was won), as first stored | 128 reviewed points | Held out | 72 of 128 agree with the review (56%) |
+| Point calls from a fresh import with the current rules | 128 reviewed points | In-sample | 87 of 128 (68%): set 1 31/40, set 2 28/41, set 3 28/47 |
+| Rally render on the RTX 5070, players at 960 px, including drawing and writing | Set 1 #10, 291 frames | Hardware | 17–25 frames per second; peak GPU memory 308 MB |
+
+## Known limitations
+
+- **One match, one camera.** Everything above comes from one recording. Whatever is not
+  held out was tuned on it, and nothing has been tried in another hall, from another
+  camera position or on another team.
+- **Far half.** The camera is behind one end line, so far players are small. Their
+  attacks and blocks at the net look like near players jumping, so the box score leaves
+  them out. In the set the followed team plays far, its attacks are never seen
+  (set 2: 28 of 41 point calls).
+- **Missed touches.** The model's "defense" class found none of 10 held-out receptions,
+  digs and freeballs. Receptions come mostly from naming touches by their place in the
+  rally. Only 4 of 9 attacks were found, and the touch that ends a rally is often missed,
+  so it is inferred from the last touch seen.
+- **No player identity.** Track IDs are anonymous, switch after occlusion or re-entry,
+  and are not jersey numbers. The box score is therefore per team; per-player rows need a
+  person to match tracks to the roster.
+- **Court filter.** Calibration does not make footpoints exact, and a person inside the
+  playable area is not always a player. A camera move needs a new calibration (this
+  match has two).
+- **Ball track.** The track loses the ball when it drops into the far court in front of
+  the bench. It can follow a second ball in a player's hand, take a shoe for a ball, and
+  drop a ball carried slowly after a rally.
+- **Scoreboard.** Rallies, servers and point winners come from the hall's LED
+  scoreboard, so a hall without one is not supported. On the guest panel an 8 and a 9
+  can be confused. Labels steer the reading past this, and the stored match had misread
+  stretches fixed by hand.
+- **Estimates.** Box-score figures are AI estimates unless reviewed. The review checks
+  how each point was won, not every touch's grade.
+- **Out of scope.** No public app, live processing or jersey recognition.
 
 ## Checks
 
@@ -300,9 +361,3 @@ quality.
 Volleyball datasets and reference code by Shukur Sabzaliev
 ([shukkkur/VolleyVision](https://github.com/shukkkur/VolleyVision)), used with the
 author's permission. Datasets published on Roboflow Universe under CC BY 4.0.
-
-Anonymous track IDs can switch after occlusion or re-entry. Calibration does not
-make footpoints exact or identify a person as a player. Candidate actions are not
-successful actions or confirmed points. Camera cuts/movement require recalibration.
-No public app, live processing, jersey recognition, automatic scoring, or metric
-movement claims are part of this milestone.

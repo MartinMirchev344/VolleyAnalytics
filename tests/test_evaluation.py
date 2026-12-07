@@ -168,7 +168,8 @@ def _ball_export(path, clicks, recording="match"):
     """A ball batch export: frame -> (x, y) clicked, None for no ball, or "open" (unlabelled)."""
     tasks = []
     for frame, click in clicks.items():
-        task = {"data": {"recording_id": recording, "fps": 10, "frame_index": frame}}
+        # Text, as Label Studio may export it.
+        task = {"data": {"recording_id": recording, "fps": "10", "frame_index": str(frame)}}
         if click != "open":
             if click is None or isinstance(click[0], dict):  # no ball, or raw results
                 result = list(click or [])

@@ -350,13 +350,14 @@ def load_ball_points(export_path: Path) -> tuple[dict, dict[int, tuple[float, fl
     points, sources = {}, set()
     for task in tasks:
         data = task.get("data", {})
-        sources.add((data.get("recording_id"), data.get("fps")))
+        fps = data.get("fps")
+        sources.add((data.get("recording_id"), float(fps) if fps is not None else None))
         annotations = [a for a in task.get("annotations", []) if not a.get("was_cancelled")]
         if not annotations:
             continue
         latest = max(annotations, key=lambda a: (a.get("updated_at") or "", a.get("id") or 0))
         clicks = [r for r in latest.get("result", []) if r.get("type") == "keypointlabels"]
-        frame = data["frame_index"]
+        frame = int(data["frame_index"])  # Label Studio may hand numbers back as text
         if len(clicks) > 1:
             raise ValueError(f"Frame {frame} has {len(clicks)} balls marked; mark only one.")
         if clicks:

@@ -6,9 +6,12 @@ import numpy as np
 import pytest
 
 from volleyanalytics.scoreboard import (
+    MAX_POINTS,
     ScoreboardLayout,
+    _pin,
     _unlabelled_scores,
     create_layout,
+    decode_points,
     export_score_labels,
     load_samples,
     load_score_labels,
@@ -295,3 +298,30 @@ def test_a_winning_point_the_board_never_showed_is_inferred():
     }
     assert second["final"] == [10, 3] and not second["complete"]
     assert third == {"set": 3, "final": [1, 0], "ended_frame": None, "complete": False}
+
+
+def test_labels_steer_the_reading_but_one_frame_cannot_add_two_changes():
+    samples = 100
+    never = np.zeros(samples, bool)
+
+    def steady(values):
+        scores = np.full((samples, MAX_POINTS + 1), -10.0)
+        scores[np.arange(samples), values] = 0.0
+        return scores
+
+    # The board goes 3:2 -> 4:2, but its guest 2 reads a little more like a 3 for 30 s.
+    home = steady(np.where(np.arange(samples) < 50, 3, 4))
+    guest = steady(np.full(samples, 2))
+    guest[10:70, 3], guest[10:70, 2] = 0.0, -0.5
+    misread = decode_points(home, guest, never, dwell=12)
+    assert (3, 3) in misread and (4, 3) in misread
+    # Two labels in that stretch outweigh it, and the reading follows the board.
+    pinned = decode_points(_pin(home, {30: 3, 60: 4}), _pin(guest, {30: 2, 60: 2}), never, dwell=12)
+    assert set(pinned) == {(3, 2), (4, 2)}
+    # On one frame a 6 that loses a segment looks like a 5. A lone label of that frame
+    # does not make a steady reading drop a point and win it back.
+    home = steady(np.full(samples, 16))
+    home[:, 15] = -2.0
+    guest = steady(np.full(samples, 15))
+    path = decode_points(_pin(home, {50: 15}), _pin(guest, {50: 15}), never, dwell=12)
+    assert set(path) == {(16, 15)}

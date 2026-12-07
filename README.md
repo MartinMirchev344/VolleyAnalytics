@@ -156,7 +156,10 @@ batch made with `--reading` takes one moment in each score that has no label yet
 first scores within a minute of a spot where the reading may be wrong (a correction, or
 a point less than 10 s after the previous one, too soon for a serve, a rally and the
 update), then scores whose digits are seldom labelled; `scoreboard-read` then takes
-every batch's export.
+every batch's export. A few labels outweigh a long stretch of misread digits, so the
+reading passes through the scores typed there; a lone label cannot make a steady
+reading drop a point and win it back, though, as on one frame a 6 can lose a segment
+and look like a 5.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics scoreboard-layout --input <match.mp4> --permission-record <permission.json> --frame-index 1800 --board 622,186,94,58 --panel home 11,20,19,12 --panel guest 67,16,19,13 --panel sets 37,34,21,12 --author reviewer --output data/matches/<match>/scoreboard-v1.json

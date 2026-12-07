@@ -332,6 +332,7 @@ RESET_WINDOW_SEC = 90.0  # points may reset to 0:0 this close to a change of set
 UNSEEN = -1e6  # log-likelihood of a value whose digits were never labelled
 MIN_SCORE_SEC = 6.0  # a score stays on the board at least this long
 FRAME_EVIDENCE = 4.0  # most one sample can favour one value over another (log scale)
+LABEL_EVIDENCE = 30.0  # how much a labelled moment counts against other values (log scale)
 SHIFT_PX = 1  # how far a panel may sit from where the board was found
 BLANK_CONTRAST = 0.4  # an unlit panel has under this share of a lit one's contrast
 
@@ -645,6 +646,18 @@ def _cap(scores: np.ndarray, limit: float = FRAME_EVIDENCE) -> np.ndarray:
     return np.maximum(scores, scores.max(axis=1, keepdims=True) - limit)
 
 
+def _pin(scores: np.ndarray, known: dict[int, int]) -> np.ndarray:
+    """A labelled moment shows a known value; every other value there loses
+    LABEL_EVIDENCE. Two labels outweigh a long stretch of misread digits, but a lone
+    label cannot make a steady reading drop a point and win it back: on one frame a 6
+    can lose a segment and look like a 5."""
+    pinned = scores.copy()
+    for sample, value in known.items():
+        pinned[sample] = -LABEL_EVIDENCE
+        pinned[sample, value] = 0.0
+    return pinned
+
+
 def _fit_and_decode(
     panels: dict, valid: np.ndarray, labels: dict[int, dict], window: int, sample_sec: float
 ):
@@ -679,7 +692,8 @@ def _fit_and_decode(
     set_blank = blank(panels["sets"], valid, ids)
     set_scores[set_blank] = 0.0
     set_temperature = calibrate(set_scores[ids], [set_keys.index(v) for v in sets_values])
-    set_path = decode_sets(_cap(set_scores / set_temperature), set_keys)
+    set_known = {i: set_keys.index(v) for i, v in zip(ids, sets_values, strict=True)}
+    set_path = decode_sets(_pin(_cap(set_scores / set_temperature), set_known), set_keys)
     changes = [t for t in range(1, len(set_path)) if set_path[t] != set_path[t - 1]]
     reset_allowed = np.zeros(len(set_path), bool)
     for t in changes:
@@ -697,6 +711,7 @@ def _fit_and_decode(
     points_blank = blanks[0] & blanks[1]
     for name in POINT_FIELDS:
         scores[name][points_blank] = 0.0
+        scores[name] = _pin(scores[name], {i: labels[i][name] for i in ids})
     dwell = max(1, round(MIN_SCORE_SEC / sample_sec))
     point_path = decode_points(scores["home"], scores["guest"], reset_allowed, dwell)
     states = [(*p, *s) for p, s in zip(point_path, set_path, strict=True)]

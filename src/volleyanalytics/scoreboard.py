@@ -564,11 +564,30 @@ def decode_sets(scores: np.ndarray, keys: list[tuple[int, int]], change: float =
     return [keys[i] for i in reversed(path)]
 
 
+def set_rules(size: int, number: int) -> tuple[np.ndarray, np.ndarray]:
+    """(finished, possible) over (home, guest) points for set `number`.
+
+    A set is finished once one side has 25 (15 in a fifth set) and leads by two. A
+    score is possible if points one at a time reach it from 0:0 without passing a
+    finished score: 24:26 ends a set, so 24:28 is never shown.
+    """
+    finished = np.array([[_complete(h, g, number) for g in range(size)] for h in range(size)])
+    possible = np.zeros((size, size), bool)
+    possible[0, 0] = True
+    for h in range(size):
+        for g in range(size):
+            from_home = h > 0 and possible[h - 1, g] and not finished[h - 1, g]
+            from_guest = g > 0 and possible[h, g - 1] and not finished[h, g - 1]
+            possible[h, g] |= from_home or from_guest
+    return finished, possible
+
+
 def decode_points(
     home: np.ndarray,
     guest: np.ndarray,
     reset_allowed: np.ndarray,
     dwell: int = 1,
+    deciding: np.ndarray | None = None,
     point: float = 1 / 40,
     correction: float = 1e-7,
     reset: float = 1e-2,
@@ -580,15 +599,22 @@ def decode_points(
     longer than that), so flicker between similar digits cannot pass as points. Then
     the score stays, one side gains a point, rarely one side loses a point (the scorer
     correcting a mistake), or it resets to 0:0, which is likely only where
-    `reset_allowed` (around a change of sets).
+    `reset_allowed` (around a change of sets). A finished set takes no more points and
+    a score no set can reach is never read (see `set_rules`; a fifth set where
+    `deciding`), so a digit misread for a while cannot climb past the end of a set.
     """
     size, last = home.shape[1], max(1, dwell) - 1
+    rules = {number: set_rules(size, number) for number in (1, 5)}
+
+    def rule(t: int) -> tuple[np.ndarray, np.ndarray]:
+        return rules[5 if deciding is not None and deciding[t] else 1]
+
     stay = np.log(1 - point - 2 * correction)
     gain, undo = np.log(point / 2), np.log(correction)
     # value[c]: best path ending in each (home, guest) whose score has been up c+1 samples
     # (the last slot also holds longer ones). Only the last slot may change score.
     value = np.full((last + 1, size, size), -np.inf)
-    value[last] = home[0][:, None] + guest[0][None, :]
+    value[last] = np.where(rule(0)[1], home[0][:, None] + guest[0][None, :], -np.inf)
     # Moves into a new score: 1 home+1, 2 guest+1, 3 home-1, 4 guest-1, 5 reset.
     moved = np.zeros((len(home), size, size), np.int8)
     from_last = np.zeros((len(home), size, size), bool)  # last slot came from the last slot
@@ -596,9 +622,10 @@ def decode_points(
     options = np.empty((6, size, size))
     for t in range(1, len(home)):
         settled = value[last]
+        finished, possible = rule(t)
         options.fill(-np.inf)
-        options[1, 1:, :] = settled[:-1, :] + gain
-        options[2, :, 1:] = settled[:, :-1] + gain
+        options[1, 1:, :] = np.where(finished[:-1, :], -np.inf, settled[:-1, :] + gain)
+        options[2, :, 1:] = np.where(finished[:, :-1], -np.inf, settled[:, :-1] + gain)
         options[3, :-1, :] = settled[1:, :] + undo
         options[4, :, :-1] = settled[:, 1:] + undo
         reset_from[t] = int(np.argmax(settled))
@@ -621,6 +648,7 @@ def decode_points(
             from_last[t] = settled + stay >= value[last - 1]
             new[last] = older
         value = new + home[t][None, :, None] + guest[t][None, None, :]
+        value[:, ~possible] = -np.inf
     slot, h, g = (int(v) for v in np.unravel_index(int(np.argmax(value)), value.shape))
     path = [(h, g)]
     steps = {1: (-1, 0), 2: (0, -1), 3: (1, 0), 4: (0, 1)}
@@ -713,7 +741,10 @@ def _fit_and_decode(
         scores[name][points_blank] = 0.0
         scores[name] = _pin(scores[name], {i: labels[i][name] for i in ids})
     dwell = max(1, round(MIN_SCORE_SEC / sample_sec))
-    point_path = decode_points(scores["home"], scores["guest"], reset_allowed, dwell)
+    # Sets won + 1 is the set played; the sets panel often changes before the last point
+    # of a set shows, so a fifth set is only assumed away from a change of sets.
+    deciding = np.array([sum(s) + 1 >= 5 for s in set_path]) & ~reset_allowed
+    point_path = decode_points(scores["home"], scores["guest"], reset_allowed, dwell, deciding)
     states = [(*p, *s) for p, s in zip(point_path, set_path, strict=True)]
     calibration["sets"] = {"noise": set_noise, "temperature": set_temperature}
     calibration["blank_samples"] = {"points": int(points_blank.sum()), "sets": int(set_blank.sum())}

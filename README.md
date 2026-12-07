@@ -147,7 +147,8 @@ finds the board every half second, so a camera bump does not lose it, and stores
 crops. `scoreboard-label-export` picks moments for a person to type the score shown in
 Label Studio (a few dozen are enough). `scoreboard-read` learns the board's digit shapes
 from those labels and decodes the whole match under the scoring rules: a score stays up
-at least a few seconds, changes by one point at a time, and resets to 0:0 only around a
+at least a few seconds, changes by one point at a time, takes no more points once the
+set is over (25 and a lead of two, 15 in a fifth set), and resets to 0:0 only around a
 change of sets. The report lists every point with its time and winner, corrections the
 rules cannot explain, and set results; when the scorer clears the board without showing
 the winning point, the sets panel tells who won it and that point is marked as inferred.

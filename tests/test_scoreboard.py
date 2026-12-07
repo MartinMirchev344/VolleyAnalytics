@@ -325,3 +325,25 @@ def test_labels_steer_the_reading_but_one_frame_cannot_add_two_changes():
     guest = steady(np.full(samples, 15))
     path = decode_points(_pin(home, {50: 15}), _pin(guest, {50: 15}), never, dwell=12)
     assert set(path) == {(16, 15)}
+
+
+def test_a_finished_set_takes_no_more_points():
+    # The board shows 24:23 a long while, but every sample favours 28 for the guest a
+    # little (a blurred 3 looks like an 8). A set is over at 24:26, so the reading
+    # cannot climb to 24:28 and stays at 24:23.
+    samples = 60
+    never = np.zeros(samples, bool)
+
+    def evidence(value, misread=None):
+        scores = np.full((samples, MAX_POINTS + 1), -10.0)
+        scores[:, value] = 0.0 if misread is None else -1.0
+        if misread is not None:
+            scores[:, misread] = 0.0
+        return scores
+
+    assert set(decode_points(evidence(24), evidence(23, 28), never, dwell=4)) == {(24, 23)}
+    # 14:18 can be reached in a set played to 25, but a fifth set is over at 14:16.
+    home, guest = evidence(14), evidence(13, 18)
+    assert decode_points(home, guest, never, dwell=4)[-1] == (14, 18)
+    fifth = np.ones(samples, bool)
+    assert set(decode_points(home, guest, never, dwell=4, deciding=fifth)) == {(14, 13)}

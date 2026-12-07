@@ -500,6 +500,11 @@ def render_rally(
     class_map = model_record["class_map"]
     if not set(class_map) <= set(model.names.values()):
         raise ValueError("Manifest source labels do not match checkpoint class names.")
+    measure_memory = device != "cpu"
+    if measure_memory:
+        # The peak-memory counter cannot be reset before CUDA is initialised.
+        torch.cuda.init()
+        torch.cuda.reset_peak_memory_stats(int(device))
     class_ids = [key for key, name in model.names.items() if name in class_map]
 
     output.mkdir(parents=True)
@@ -651,6 +656,9 @@ def render_rally(
             ended_at=datetime.now(UTC).isoformat(),
             elapsed_sec=elapsed,
             processing_fps=processed / elapsed if elapsed else None,
+            peak_cuda_memory_bytes=(
+                torch.cuda.max_memory_allocated(int(device)) if measure_memory else None
+            ),
         )
         save()
     return metadata

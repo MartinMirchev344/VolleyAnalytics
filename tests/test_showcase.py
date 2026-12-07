@@ -7,7 +7,13 @@ import pytest
 from sqlalchemy.orm import Session
 
 from volleyanalytics.review import decide
-from volleyanalytics.showcase import BallPoint, rally_context, touch_boxes, track_ball
+from volleyanalytics.showcase import (
+    BallPoint,
+    labelled_near,
+    rally_context,
+    touch_boxes,
+    track_ball,
+)
 
 
 def test_ball_track_fills_short_gaps_and_skips_far_candidates():
@@ -56,6 +62,31 @@ def test_touch_boxes_follow_the_detection_each_touch_came_from():
     assert boxes[31] == [104, 98, 144, 198]  # the same player, not the box at the other end
     assert boxes[33] == boxes[31]  # not detected: the box holds
     assert min(boxes) == 30 - 9 and max(boxes) == 30 + 21
+
+
+def test_labelled_near_says_how_close_the_window_comes_to_labelled_moments(tmp_path):
+    clips = tmp_path / "clips.json"
+    clips.write_text(
+        json.dumps(
+            [
+                {"data": {"recording_id": "match", "start_frame": 0, "end_frame": 150, "fps": 30}},
+                {"data": {"recording_id": "other", "timestamp_sec": 12.0}},  # another video
+            ]
+        )
+    )
+    frames = tmp_path / "frames.json"
+    frames.write_text(
+        json.dumps([{"data": {"timestamp_sec": 26.0}}, {"data": {"timestamp_sec": 15}}])
+    )
+    near = labelled_near((10.0, 20.0), [clips, frames], "match")
+    assert near == [
+        {"export": str(clips), "moments": 1, "inside_window": 0, "nearest_sec": 5.0},
+        {"export": str(frames), "moments": 2, "inside_window": 1, "nearest_sec": 0.0},
+    ]
+    broken = tmp_path / "broken.json"
+    broken.write_text(json.dumps([{"data": {"image": "a frame with no time"}}]))
+    with pytest.raises(ValueError, match="neither a clip nor a frame time"):
+        labelled_near((10.0, 20.0), [broken], "match")
 
 
 @pytest.mark.integration
@@ -133,6 +164,8 @@ def test_render_draws_the_rally_and_records_what_went_in(tmp_path):
         "unreviewed_won_before": 0,
         "touches": [touch],
     }
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps([{"data": {"recording_id": "synthetic", "timestamp_sec": 2.5}}]))
     output = tmp_path / "render"
     result = render_rally(
         video=video,
@@ -146,6 +179,7 @@ def test_render_draws_the_rally_and_records_what_went_in(tmp_path):
         output=output,
         start_sec=0.0,
         end_sec=0.5,
+        tuned_on=[labels],
     )
     assert result["status"] == "complete" and result["frames_processed"] == 5
     assert {p.name for p in output.iterdir()} == {
@@ -157,6 +191,9 @@ def test_render_draws_the_rally_and_records_what_went_in(tmp_path):
     saved = json.loads((output / "run.json").read_text(encoding="utf-8"))
     assert saved["touch_boxes"] == {"1": "near"}
     assert saved["ball"]["frames_seen"] == 5 and saved["split"] == "development"
+    assert saved["tuned_on"] == [
+        {"export": str(labels), "moments": 1, "inside_window": 0, "nearest_sec": 2.0}
+    ]
     with (output / "ball.csv").open(encoding="utf-8") as stream:
         assert [row["frame_index"] for row in csv.DictReader(stream)] == list("01234")
     with pytest.raises(ValueError, match="new output"):

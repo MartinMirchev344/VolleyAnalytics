@@ -163,6 +163,42 @@ def touch_boxes(touches: list[dict], saved: list[dict], fps: float) -> dict[int,
     return found
 
 
+def labelled_near(
+    window: tuple[float, float], exports: list[Path], recording_id: str
+) -> list[dict]:
+    """How close the window comes to the moments in each Label Studio export.
+
+    A task covers its clip (start to end frame) or its frame's time; tasks naming another
+    recording are left out. `nearest_sec` is 0 when a moment lies inside the window.
+    """
+    found = []
+    for export in exports:
+        tasks = json.loads(export.read_text(encoding="utf-8"))
+        if not isinstance(tasks, list):
+            raise ValueError(f"{export} is not a Label Studio export (a list of tasks).")
+        spans = []
+        for task in tasks:
+            data = task.get("data", {})
+            if data.get("recording_id", recording_id) != recording_id:
+                continue
+            if {"start_frame", "end_frame", "fps"} <= data.keys():
+                spans.append((data["start_frame"] / data["fps"], data["end_frame"] / data["fps"]))
+            elif "timestamp_sec" in data:
+                spans.append((data["timestamp_sec"], data["timestamp_sec"]))
+            else:
+                raise ValueError(f"A task in {export} has neither a clip nor a frame time.")
+        gaps = [max(first - window[1], window[0] - last, 0.0) for first, last in spans]
+        found.append(
+            {
+                "export": str(export),
+                "moments": len(spans),
+                "inside_window": sum(gap == 0 for gap in gaps),
+                "nearest_sec": round(min(gaps), 1) if gaps else None,
+            }
+        )
+    return found
+
+
 def rally_context(session: Session, match_id: UUID, set_number: int, rally_number: int) -> dict:
     """The rally as the review page lists it, its stored touches, the score before it, and
     how the followed team won its earlier points in the set (reviewed ones only)."""
@@ -349,11 +385,14 @@ def render_rally(
     ball_min_confidence: float = 0.5,
     start_sec: float | None = None,
     end_sec: float | None = None,
+    tuned_on: list[Path] | None = None,
     device: str = "cpu",
 ) -> dict:
     """Render the rally in `context` (see `rally_context`) to `output`/annotated.mp4.
 
     Also writes run.json (what went in), ball.csv and players.csv (what was drawn).
+    `tuned_on` names the label exports anything was tuned or chosen on; run.json says
+    how close the window comes to their moments (`labelled_near`).
     """
     source_record = require_video_permission(video, permission)
     model_record, checkpoint = require_model_permission(player_manifest, "players")
@@ -405,6 +444,7 @@ def render_rally(
     if end_sec - start_sec > MAX_RENDER_SEC:
         raise ValueError(f"Render at most {MAX_RENDER_SEC:.0f} s; set --start-sec/--end-sec.")
     first, end = round(start_sec * fps), round(end_sec * fps)
+    near_labels = labelled_near((start_sec, end_sec), tuned_on or [], source_record["recording_id"])
     if output.exists():
         raise ValueError("Use a new output directory for each render; earlier ones stay.")
 
@@ -512,10 +552,22 @@ def render_rally(
             "Calls marked reviewed were checked by a person; the rest are the model's.",
         ]
         + (
-            ["The rules were tuned on this recording, so this is not a held-out result."]
+            [
+                "The recording is in the development split: parts of it were labelled to "
+                "tune or choose models and rules (see tuned_on for how close they come)."
+            ]
             if source_record["split"] == "development"
             else []
+        )
+        + (
+            [
+                "A reviewed point may have helped fit the point-call rules; the model's "
+                "call on it is then in-sample."
+            ]
+            if rally["reviewed"]
+            else []
         ),
+        "tuned_on": near_labels,
     }
     report = output / "run.json"
 

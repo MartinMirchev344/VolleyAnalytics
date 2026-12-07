@@ -317,6 +317,13 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--ball-min-confidence", type=float, default=0.5)
     render.add_argument("--start-sec", type=float, help="Default: a few seconds before a touch")
     render.add_argument("--end-sec", type=float, help="Default: just after the score changed")
+    render.add_argument(
+        "--tuned-on",
+        type=Path,
+        nargs="+",
+        default=[],
+        help="Label exports anything was tuned or chosen on; run.json says how close they come",
+    )
     render.add_argument("--output", type=Path, required=True)
     render.add_argument("--device", default="cpu", help="cpu or CUDA device index (e.g. 0)")
     return parser
@@ -627,11 +634,19 @@ def main(argv: list[str] | None = None) -> int:
                 ball_min_confidence=args.ball_min_confidence,
                 start_sec=args.start_sec,
                 end_sec=args.end_sec,
+                tuned_on=args.tuned_on,
                 device=args.device,
             )
             result = {
                 key: result[key]
-                for key in ("status", "window", "frames_processed", "elapsed_sec", "ball")
+                for key in (
+                    "status",
+                    "window",
+                    "frames_processed",
+                    "elapsed_sec",
+                    "ball",
+                    "tuned_on",
+                )
                 if key in result
             } | {"output": str(args.output)}
         elif args.command == "label-actions-export":

@@ -245,10 +245,12 @@ touch to 3 s after the touch that decided the point, or to just after the score 
 `--start-sec` and `--end-sec` set another window. Use the court calibration that covers
 the rally. The video's own permission record governs the render. Every frame is marked
 private with the footage's split, and `run.json` records the inputs, models and
-limitations.
+limitations. A held-out rally is one nothing was tuned or chosen on: pass the label
+exports that were used that way with `--tuned-on`, and `run.json` says, for each, how
+many labelled moments fall inside the window and how close the nearest one comes.
 
 ```powershell
-.\.venv\Scripts\python.exe -m volleyanalytics render-rally --match-id <match-uuid> --set 3 --rally 18 --permission-record <permission.json> --player-model-manifest data/models/<player-model>/model.json --calibration <court-b.json> --balls outputs/match/near-v1-balls.json --detections outputs/match/near-v1.json outputs/match/far-v1.json --device 0 --output outputs/showcase/<name>
+.\.venv\Scripts\python.exe -m volleyanalytics render-rally --match-id <match-uuid> --set 3 --rally 18 --permission-record <permission.json> --player-model-manifest data/models/<player-model>/model.json --calibration <court-b.json> --balls outputs/match/near-v1-balls.json --detections outputs/match/near-v1.json outputs/match/far-v1.json --tuned-on data/labeling/<batch>/export.json --device 0 --output outputs/showcase/<name>
 ```
 
 ## Checks

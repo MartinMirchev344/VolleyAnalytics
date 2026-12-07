@@ -227,7 +227,8 @@ keeps its own grade in `model_grade`; a touch the model missed is added with sou
 often the model called the point right; `--summary` prints that, with the mix-ups.
 To measure a change to the models or rules against those reviews, run `match-import`
 with `--check-match <match-uuid>` (and the `--team` the match follows): it stores
-nothing and prints how often the fresh calls agree with the reviewed ones, per set.
+nothing and prints how often the fresh calls agree with the reviewed ones, per set
+(a fresh rally stands for a reviewed one when their score changes are within 2 s).
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics review --match-id <match-uuid>

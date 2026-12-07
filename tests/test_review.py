@@ -181,7 +181,7 @@ def test_fresh_records_are_checked_against_the_reviewed_calls(database):
             "team": "guest",
             "rallies": [
                 {"set": 1, "end_frame": 35 * 30, "winner": "guest"},
-                {"set": 1, "end_frame": 55 * 30, "winner": "home"},
+                {"set": 1, "end_frame": 56.5 * 30, "winner": "home"},  # read 1.5 s later
                 {"set": 1, "end_frame": 75 * 30, "winner": "home"},
                 {"set": 2, "end_frame": 35 * 30, "winner": "home"},  # no such rally stored
             ],
@@ -194,6 +194,8 @@ def test_fresh_records_are_checked_against_the_reviewed_calls(database):
             "by_set": {"1": {"compared": 2, "agreed": 1}},
             "model_call_to_reviewed_call": {"their_play": {"attack_error": 1}},
         }
+        far = [{**records["rallies"][0], "end_frame": 38 * 30}, *records["rallies"][1:]]
+        assert check_calls(session, match.id, records | {"rallies": far})["compared"] == 1
         with pytest.raises(ValueError, match="--team"):
             check_calls(session, match.id, records | {"team": "home"})
 

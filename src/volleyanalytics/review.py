@@ -48,6 +48,7 @@ LOSING = ("error", "blocked")
 # long before the score changed when it saw none.
 LEAD_SEC = 2.0
 NO_TOUCH_SEC = 8.0
+PAIR_SEC = 2.0  # a fresh rally is a stored one if their score changes are this close
 
 
 def options(rally: Rally, followed: str) -> list[str]:
@@ -237,26 +238,35 @@ def agreement(listed: list[dict]) -> dict:
 def check_calls(session: Session, match_id: UUID, records: dict) -> dict:
     """How often fresh model records (from `build_box_score_records`) call the reviewed
     points of a match right, to measure a rule or model change without touching the
-    reviews. Rallies are paired by set and by the second the score changed."""
+    reviews. Rallies are paired by set and by when the score changed, within PAIR_SEC:
+    two readings of the board can place a change a sample or two apart."""
     followed = _followed(session, match_id)
     if SIDE.get(records.get("team")) != followed:
         raise ValueError("Build the records with --team for the team the match follows.")
     fps = records["fps"]
-    fresh = {}
+    fresh = []
     for index, rally in enumerate(records["rallies"]):
         seen = [
             (SIDE[t["team"]], t["skill"], t["grade"])
             for t in records["touches"]
             if t["rally"] == index
         ]
-        key = (rally["set"], round(rally["end_frame"] / fps, 1))
-        fresh[key] = point_call(seen, SIDE[rally["winner"]], followed)
+        call = point_call(seen, SIDE[rally["winner"]], followed)
+        fresh.append((rally["set"], rally["end_frame"] / fps, call))
     reviewed = [r for r in rallies(session, match_id)["rallies"] if r["reviewed"] and r["call"]]
-    paired = [
-        {**r, "model_call": fresh[key]}
-        for r in reviewed
-        if (key := (r["set"], round(r["end_sec"], 1))) in fresh
-    ]
+    paired, used = [], set()
+    for rally in reviewed:
+        near = [
+            (abs(end - rally["end_sec"]), index)
+            for index, (number, end, _) in enumerate(fresh)
+            if number == rally["set"]
+            and index not in used
+            and abs(end - rally["end_sec"]) <= PAIR_SEC
+        ]
+        if near:
+            index = min(near)[1]
+            used.add(index)
+            paired.append({**rally, "model_call": fresh[index][2]})
     by_set: dict[str, dict[str, int]] = {}
     for rally in paired:
         tally = by_set.setdefault(str(rally["set"]), {"compared": 0, "agreed": 0})

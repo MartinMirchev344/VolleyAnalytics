@@ -26,7 +26,7 @@ volleyanalytics = "volleyanalytics.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-volleyanalytics = ["review.html"]
+volleyanalytics = ["review.html", "jerseys.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

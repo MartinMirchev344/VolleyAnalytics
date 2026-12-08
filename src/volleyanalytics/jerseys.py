@@ -1,0 +1,414 @@
+"""Name the followed team's players by jersey number, touch by touch, on a local page.
+
+The page plays each of the followed team's touches and, where the action model saw the
+touch, zooms in on the player's box (see `showcase.touch_boxes`). The reviewer types the
+jersey number. A number becomes the match's roster entry for that number (a player named
+"#N" until given a name), and the touch's `roster_id` points at it, so the box score gets
+per-player rows. A roster entry no touch or lineup uses any more is removed while it still
+has its placeholder name and no libero mark, so a mistyped number leaves nothing behind.
+
+Suggestions come from the rules of the game. A team keeps its server while it wins its
+serves, and its serving turns go round its six players, so a serve gets the number of
+another serve in the same turn, else of the turn six (twelve, ...) before or after it in
+the set. A set gets the number that set most often in that set, once it is seen twice.
+Nothing else is suggested.
+"""
+
+import json
+from collections import Counter
+from http import HTTPStatus
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from volleyanalytics.models import MatchRoster, Player, SetLineup, Touch, Video
+from volleyanalytics.review import ReviewHandler, _followed, match_video, rallies
+
+# A touch with a time plays from CLIP_BEFORE_SEC before it to CLIP_AFTER_SEC after, then
+# stops on the touch. A serve known only from the scoreboard plays SERVE_FROM_SEC to
+# SERVE_TO_SEC after the score last changed (the serve usually comes 8-17 s after it). A
+# touch added in point review plays the last END_CLIP_SEC of the rally.
+CLIP_BEFORE_SEC = 1.5
+CLIP_AFTER_SEC = 1.0
+SERVE_FROM_SEC = 5.0
+SERVE_TO_SEC = 20.0
+END_CLIP_SEC = 6.0
+END_TAIL_SEC = 0.5
+SERVER_CYCLE = 6  # serving turns go round six players
+MIN_SETTER_SETS = 2
+
+
+def placeholder(number: int) -> str:
+    return f"#{number}"
+
+
+def _jersey(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 99:
+        raise ValueError("A jersey number must be a whole number from 0 to 99.")
+    return value
+
+
+def assign(session: Session, match_id: UUID, touch_id: UUID, number: int | None) -> None:
+    """Give a followed-team touch to the player wearing `number`; None takes it away."""
+    followed = _followed(session, match_id)
+    touch = session.get(Touch, touch_id)
+    if touch is None or touch.match_id != match_id or touch.side != followed:
+        raise ValueError(f"No touch {touch_id} of the followed team in match {match_id}.")
+    if number is None:
+        touch.roster_id = None
+    else:
+        entry = _entry(session, match_id, followed, _jersey(number))
+        if entry is None:
+            player = Player(display_name=placeholder(number))
+            session.add(player)
+            session.flush()
+            entry = MatchRoster(
+                match_id=match_id, player_id=player.id, side=followed, jersey_number=number
+            )
+            session.add(entry)
+            session.flush()
+        touch.roster_id = entry.id
+    session.flush()
+    _drop_unused(session, match_id)
+
+
+def update_player(
+    session: Session,
+    match_id: UUID,
+    number: int,
+    name: str | None = None,
+    libero: bool | None = None,
+) -> None:
+    """Name the followed team's player wearing `number` (blank for "#N"), or mark a libero."""
+    followed = _followed(session, match_id)
+    entry = _entry(session, match_id, followed, _jersey(number))
+    if entry is None:
+        raise ValueError(f"No #{number} on the roster yet; give a touch that number first.")
+    if name is not None:
+        if not isinstance(name, str):
+            raise ValueError("A name must be text.")
+        name = " ".join(name.split())
+        if len(name) > 200:
+            raise ValueError("A name is at most 200 characters.")
+        session.get(Player, entry.player_id).display_name = name or placeholder(number)
+    if libero is not None:
+        if not isinstance(libero, bool):
+            raise ValueError("Libero must be true or false.")
+        entry.is_libero = libero
+    session.flush()
+    _drop_unused(session, match_id)
+
+
+def _entry(session: Session, match_id: UUID, side: str, number: int) -> MatchRoster | None:
+    return session.scalar(
+        select(MatchRoster).where(
+            MatchRoster.match_id == match_id,
+            MatchRoster.side == side,
+            MatchRoster.jersey_number == number,
+        )
+    )
+
+
+def _drop_unused(session: Session, match_id: UUID) -> None:
+    used = select(Touch.roster_id).where(Touch.roster_id.is_not(None))
+    lined = select(SetLineup.roster_id)
+    unused = session.scalars(
+        select(MatchRoster).where(
+            MatchRoster.match_id == match_id,
+            MatchRoster.id.not_in(used),
+            MatchRoster.id.not_in(lined),
+            MatchRoster.is_libero.is_(False),
+        )
+    ).all()
+    for entry in unused:
+        player = session.get(Player, entry.player_id)
+        if player.display_name != placeholder(entry.jersey_number):
+            continue
+        session.delete(entry)
+        session.flush()
+        others = select(func.count()).where(MatchRoster.player_id == player.id)
+        if session.scalar(others) == 0:
+            session.delete(player)
+    session.flush()
+
+
+def clip(touch: dict, rally: dict) -> dict:
+    """Where the page plays a touch: from `start` to `end`, then it stops on `at`."""
+    if touch["video_sec"] is not None:
+        at = touch["video_sec"]
+        return {"start": max(at - CLIP_BEFORE_SEC, 0.0), "end": at + CLIP_AFTER_SEC, "at": at}
+    start, end = rally["start_sec"] or 0.0, rally["end_sec"]
+    if touch["skill"] == "serve" or end is None:
+        last = start + SERVE_TO_SEC if end is None else min(start + SERVE_TO_SEC, end)
+        return {"start": start + SERVE_FROM_SEC, "end": last, "at": None}
+    return {"start": max(end - END_CLIP_SEC, start, 0.0), "end": end + END_TAIL_SEC, "at": None}
+
+
+def serving_turns(listed: list[dict], followed: str, served: set[str]) -> dict[str, tuple]:
+    """Each rally the followed team served -> (set, its serving turn in the set).
+
+    `listed` are rallies in order (see `review.rallies`); `served` are the rallies where the
+    followed team has a serve touch. A rally's server is read from the board, else from
+    the serve touch, else it is the winner of the rally before.
+    """
+    turns, count, before = {}, Counter(), None
+    for rally in listed:
+        if before is not None and before[0]["set"] != rally["set"]:
+            before = None
+        side = rally["serving_side"]
+        if side is None and rally["id"] in served:
+            side = followed
+        if side is None and before is not None:
+            side = before[0]["winning_side"]
+        if side == followed:
+            if before is None or before[1] != followed:
+                count[rally["set"]] += 1
+            turns[rally["id"]] = (rally["set"], count[rally["set"]])
+        before = (rally, side)
+    return turns
+
+
+def suggest(touches: list[dict], turns: dict[str, tuple]) -> None:
+    """Set each touch's `suggestion` and `why` from the numbers already given (see the
+    module notes). Touches are dicts with id, rally_id, set, skill and jersey."""
+    serves: dict[tuple, list[dict]] = {}
+    setters: dict[int, Counter] = {}
+    for touch in touches:
+        if touch["skill"] == "serve" and touch["rally_id"] in turns:
+            serves.setdefault(turns[touch["rally_id"]], []).append(touch)
+        if touch["skill"] == "set" and touch["jersey"] is not None:
+            setters.setdefault(touch["set"], Counter())[touch["jersey"]] += 1
+    for touch in touches:
+        touch["suggestion"] = touch["why"] = None
+        if touch["skill"] == "serve" and touch["rally_id"] in turns:
+            number, turn = turns[touch["rally_id"]]
+            for offset in _turn_offsets(serves, number, turn):
+                given = [
+                    other["jersey"]
+                    for other in serves.get((number, turn + offset), [])
+                    if other is not touch and other["jersey"] is not None
+                ]
+                if given:
+                    touch["suggestion"] = Counter(given).most_common(1)[0][0]
+                    when = "later" if offset > 0 else "earlier"
+                    touch["why"] = (
+                        "same serving turn"
+                        if offset == 0
+                        else f"same server as {abs(offset)} serving turns {when}"
+                    )
+                    break
+        elif touch["skill"] == "set":
+            seen = Counter(setters.get(touch["set"], Counter()))
+            if touch["jersey"] is not None:
+                seen[touch["jersey"]] -= 1
+            common = seen.most_common(1)
+            if common and common[0][1] >= MIN_SETTER_SETS:
+                touch["suggestion"], touch["why"] = common[0][0], "usual setter in this set"
+
+
+def _turn_offsets(serves: dict[tuple, list], number: int, turn: int) -> list[int]:
+    last = max((t for s, t in serves if s == number), default=turn)
+    offsets = [0]
+    for k in range(SERVER_CYCLE, max(last, turn) + SERVER_CYCLE, SERVER_CYCLE):
+        offsets += [-k, k]
+    return offsets
+
+
+def touches(session: Session, match_id: UUID) -> dict:
+    """The followed team's touches in rally order, with clips, numbers and suggestions."""
+    followed = _followed(session, match_id)
+    listed = rallies(session, match_id)
+    by_id = {r["id"]: r for r in listed["rallies"]}
+    video = session.scalar(select(Video).where(Video.match_id == match_id))
+    rows = session.execute(
+        select(Touch, MatchRoster.jersey_number)
+        .outerjoin(MatchRoster, MatchRoster.id == Touch.roster_id)
+        .where(
+            Touch.match_id == match_id,
+            Touch.side == followed,
+            Touch.review_status != "rejected",
+        )
+    ).all()
+    found = []
+    for touch, jersey in rows:
+        rally = by_id.get(str(touch.rally_id))
+        if rally is None:  # a rejected rally
+            continue
+        entry = {
+            "id": str(touch.id),
+            "rally_id": rally["id"],
+            "set": rally["set"],
+            "rally": rally["number"],
+            "score": rally["score"],
+            "rally_start_sec": rally["start_sec"],
+            "rally_end_sec": rally["end_sec"],
+            "sequence": touch.sequence,
+            "skill": touch.skill,
+            "grade": touch.grade,
+            "source": touch.source,
+            "video_sec": touch.video_sec,
+            "jersey": jersey,
+        }
+        entry["clip"] = clip(entry, rally)
+        found.append(entry)
+    found.sort(key=lambda t: (t["set"], t["rally"], t["sequence"]))
+    served = {t["rally_id"] for t in found if t["skill"] == "serve"}
+    suggest(found, serving_turns(listed["rallies"], followed, served))
+
+    counts = Counter(t["jersey"] for t in found if t["jersey"] is not None)
+    roster = session.execute(
+        select(MatchRoster.jersey_number, MatchRoster.is_libero, Player.display_name)
+        .join(Player, Player.id == MatchRoster.player_id)
+        .where(MatchRoster.match_id == match_id, MatchRoster.side == followed)
+        .order_by(MatchRoster.jersey_number)
+    ).all()
+    return {
+        "match_id": str(match_id),
+        "teams": listed["teams"],
+        "followed_side": followed,
+        "fps": video.fps if video else None,
+        "touches": found,
+        "named": sum(counts.values()),
+        "roster": [
+            {
+                "jersey_number": number,
+                "name": None if name == placeholder(number) else name,
+                "libero": libero,
+                "touches": counts[number],
+            }
+            for number, libero, name in roster
+        ],
+    }
+
+
+def player_boxes(session: Session, match_id: UUID, detections: list[Path]) -> dict[str, dict]:
+    """Each followed-team touch's player box by frame, from saved action detections."""
+    from volleyanalytics.actions import SKILL_TO_CLASS
+    from volleyanalytics.provenance import load_json
+    from volleyanalytics.showcase import touch_boxes
+
+    followed = _followed(session, match_id)
+    video = session.scalar(select(Video).where(Video.match_id == match_id))
+    if video is None:
+        raise ValueError(f"Match {match_id} has no registered video.")
+    saved = [load_json(path) for path in detections]
+    for path, file in zip(detections, saved, strict=True):
+        if file.get("video_sha256") != video.sha256:
+            raise ValueError(f"{path} was made from a different video.")
+    rows = session.scalars(
+        select(Touch).where(
+            Touch.match_id == match_id,
+            Touch.side == followed,
+            Touch.confidence.is_not(None),
+            Touch.video_sec.is_not(None),
+            Touch.skill.in_(SKILL_TO_CLASS),
+        )
+    ).all()
+    asked = [
+        {"sequence": n, "skill": t.skill, "confidence": t.confidence, "video_sec": t.video_sec}
+        for n, t in enumerate(rows)
+    ]
+    return {
+        str(rows[n].id): {
+            "half": found["half"],
+            "boxes": {str(frame): box for frame, box in sorted(found["boxes"].items())},
+        }
+        for n, found in touch_boxes(asked, saved, video.fps).items()
+    }
+
+
+PAGE = Path(__file__).with_name("jerseys.html")
+
+
+class JerseyServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, address, sessions: sessionmaker, match_id: UUID, video: Path, boxes: dict):
+        super().__init__(address, JerseyHandler)
+        self.sessions, self.match_id, self.video, self.boxes = sessions, match_id, video, boxes
+
+
+class JerseyHandler(ReviewHandler):
+    """Serves this page; the video and the JSON replies work as in point review."""
+
+    server: JerseyServer
+
+    def do_GET(self):  # noqa: N802
+        if self.path == "/":
+            self._send(HTTPStatus.OK, PAGE.read_bytes(), "text/html; charset=utf-8")
+        elif self.path == "/api/touches":
+            self._listing()
+        elif self.path == "/api/boxes":
+            self._json(HTTPStatus.OK, self.server.boxes)
+        elif self.path == "/video":
+            self._video()
+        else:
+            self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
+
+    def do_POST(self):  # noqa: N802
+        # Only JSON, as in point review: another site cannot send it without a preflight.
+        if self.path not in ("/api/jersey", "/api/player") or not self.headers.get(
+            "Content-Type", ""
+        ).startswith("application/json"):
+            self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
+            return
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            if not isinstance(body, dict):
+                raise ValueError("Send a JSON object.")
+            match_id = self.server.match_id
+            with self.server.sessions.begin() as session:
+                if self.path == "/api/jersey":
+                    assign(session, match_id, UUID(body["touch_id"]), body["jersey_number"])
+                else:
+                    update_player(
+                        session,
+                        match_id,
+                        body["jersey_number"],
+                        body.get("name"),
+                        body.get("libero"),
+                    )
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            return
+        self._listing()
+
+    def _listing(self):
+        try:
+            with self.server.sessions() as session:
+                self._json(HTTPStatus.OK, touches(session, self.server.match_id))
+        except ValueError as error:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+
+
+def serve_jerseys(match_id: UUID, port: int, detections: list[Path]) -> int:
+    """Serve the jersey-number page on this computer only until Ctrl+C."""
+    from sqlalchemy import create_engine
+
+    from volleyanalytics.db import database_url
+
+    engine = create_engine(database_url(), connect_args={"connect_timeout": 5})
+    sessions = sessionmaker(engine)
+    try:
+        with sessions() as session:
+            _followed(session, match_id)
+            video = match_video(session, match_id)
+            boxes = player_boxes(session, match_id, detections)
+        server = JerseyServer(("127.0.0.1", port), sessions, match_id, video, boxes)
+        print(
+            f"Jersey numbers: http://127.0.0.1:{port} (Ctrl+C to stop);"
+            f" {len(boxes)} touches have a player box",
+            flush=True,
+        )
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
+    finally:
+        engine.dispose()
+    return 0

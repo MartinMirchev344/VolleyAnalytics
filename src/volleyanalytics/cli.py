@@ -316,6 +316,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print how often the model called the point right, and start no page",
     )
+    jerseys = commands.add_parser(
+        "jerseys",
+        help="Give the followed team's touches jersey numbers, on a local page (this computer)",
+    )
+    jerseys.add_argument("--match-id", type=UUID, required=True)
+    jerseys.add_argument("--port", type=int, default=8766)
+    jerseys.add_argument(
+        "--detections",
+        type=Path,
+        nargs="*",
+        default=[],
+        help="Saved action detections (match-detect output) to zoom in on each touch's player",
+    )
     render = commands.add_parser(
         "render-rally",
         help="Render one rally with players, ball, touches and the point (for private viewing)",
@@ -634,6 +647,10 @@ def main(argv: list[str] | None = None) -> int:
 
             with session_scope() as session:
                 result = rallies(session, args.match_id)["agreement"]
+        elif args.command == "jerseys":
+            from volleyanalytics.jerseys import serve_jerseys
+
+            return serve_jerseys(args.match_id, args.port, args.detections)
         elif args.command == "render-rally":
             from volleyanalytics.ball import BallSettings
             from volleyanalytics.db import session_scope

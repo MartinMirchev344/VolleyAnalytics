@@ -1,0 +1,360 @@
+"""Jersey numbers: suggestions, roster entries made from numbers, and the local page."""
+
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from volleyanalytics.jerseys import (
+    JerseyServer,
+    assign,
+    clip,
+    player_boxes,
+    serving_turns,
+    suggest,
+    touches,
+    update_player,
+)
+from volleyanalytics.models import Match, MatchRoster, Player, Rally, Team, Touch, Video
+from volleyanalytics.stats import match_report
+
+SHA = "ab" * 32
+
+
+def test_clip_plays_around_the_touch_or_where_an_untimed_touch_happens():
+    rally = {"start_sec": 100.0, "end_sec": 130.0}
+    assert clip({"video_sec": 110.0, "skill": "attack"}, rally) == {
+        "start": 108.5,
+        "end": 111.0,
+        "at": 110.0,
+    }
+    assert clip({"video_sec": 0.5, "skill": "serve"}, rally)["start"] == 0.0
+    # A serve known only from the board comes some seconds after the score last changed.
+    assert clip({"video_sec": None, "skill": "serve"}, rally) == {
+        "start": 105.0,
+        "end": 120.0,
+        "at": None,
+    }
+    short = {"start_sec": 100.0, "end_sec": 112.0}
+    assert clip({"video_sec": None, "skill": "serve"}, short)["end"] == 112.0
+    # A touch added in point review decided the point: the end of the rally.
+    assert clip({"video_sec": None, "skill": "attack"}, rally) == {
+        "start": 124.0,
+        "end": 130.5,
+        "at": None,
+    }
+
+
+def _rally(rally_id, set_number, serving, winning):
+    return {"id": rally_id, "set": set_number, "serving_side": serving, "winning_side": winning}
+
+
+def test_serving_turns_follow_who_served():
+    listed = [
+        _rally("a", 1, "away", "away"),
+        _rally("b", 1, "away", "home"),
+        _rally("c", 1, "home", "away"),
+        _rally("d", 1, None, "away"),  # the winner of the rally before serves
+        _rally("e", 1, "away", "home"),
+        _rally("f", 2, None, "home"),  # the followed team's serve touch says who served
+        _rally("g", 2, None, "away"),
+    ]
+    assert serving_turns(listed, "away", {"f"}) == {
+        "a": (1, 1),
+        "b": (1, 1),
+        "d": (1, 2),
+        "e": (1, 2),
+        "f": (2, 1),
+    }
+
+
+def _touch(touch_id, rally_id, skill, jersey, set_number=1):
+    return {
+        "id": touch_id,
+        "rally_id": rally_id,
+        "set": set_number,
+        "skill": skill,
+        "jersey": jersey,
+    }
+
+
+def test_suggestions_come_from_the_serving_turn_and_the_usual_setter():
+    turns = {f"r{n}": (1, n) for n in range(1, 10)} | {"r1b": (1, 1), "s2": (2, 1)}
+    found = [
+        _touch("serve-1", "r1", "serve", 7),
+        _touch("serve-1b", "r1b", "serve", None),
+        _touch("serve-2", "r2", "serve", None),
+        _touch("serve-3", "r3", "serve", None),
+        _touch("serve-7", "r7", "serve", None),
+        _touch("serve-9", "r9", "serve", 4),
+        _touch("serve-set-2", "s2", "serve", None, set_number=2),
+        _touch("set-a", "r1", "set", 3),
+        _touch("set-b", "r2", "set", 3),
+        _touch("set-c", "r3", "set", 5),
+        _touch("set-d", "r4", "set", None),
+        _touch("set-other-set", "s2", "set", None, set_number=2),
+        _touch("attack", "r4", "attack", None),
+    ]
+    suggest(found, turns)
+    got = {t["id"]: (t["suggestion"], t["why"]) for t in found}
+    assert got["serve-1b"] == (7, "same serving turn")
+    assert got["serve-7"] == (7, "same server as 6 serving turns earlier")
+    assert got["serve-3"] == (4, "same server as 6 serving turns later")
+    assert got["serve-2"] == (None, None)  # turns 8 and 14 have no number yet
+    assert got["serve-set-2"] == (None, None)  # another set: the lineup may differ
+    assert got["set-d"] == (3, "usual setter in this set")
+    assert got["set-a"] == (None, None)  # its own number does not count
+    assert got["set-other-set"] == (None, None)
+    assert got["attack"] == (None, None)
+
+
+def _match(session: Session, followed="away", name="Club") -> Match:
+    home, away = Team(name=f"Home {name}"), Team(name=f"Away {name}")
+    session.add_all([home, away])
+    session.flush()
+    match = Match(home_team_id=home.id, away_team_id=away.id, followed_side=followed)
+    session.add(match)
+    session.flush()
+    return match
+
+
+def _rally_with(session, match, number, winning, touches_wanted) -> Rally:
+    rally = Rally(
+        match_id=match.id,
+        set_number=1,
+        rally_number=number,
+        serving_side="away",
+        winning_side=winning,
+        start_sec=20.0 * number,
+        end_sec=20.0 * number + 15,
+        source="scoreboard",
+    )
+    session.add(rally)
+    session.flush()
+    for sequence, (side, skill, grade, second, confidence) in enumerate(touches_wanted, 1):
+        session.add(
+            Touch(
+                match_id=match.id,
+                rally_id=rally.id,
+                sequence=sequence,
+                side=side,
+                skill=skill,
+                grade=grade,
+                video_sec=second,
+                confidence=confidence,
+                source="model",
+            )
+        )
+    session.flush()
+    return rally
+
+
+def _ours(session, rally):
+    return session.scalars(
+        select(Touch)
+        .where(Touch.rally_id == rally.id, Touch.side == "away")
+        .order_by(Touch.sequence)
+    ).all()
+
+
+def _roster(session, match):
+    rows = session.execute(
+        select(MatchRoster.jersey_number, Player.display_name, MatchRoster.is_libero)
+        .join(Player, Player.id == MatchRoster.player_id)
+        .where(MatchRoster.match_id == match.id)
+        .order_by(MatchRoster.jersey_number)
+    ).all()
+    return [tuple(row) for row in rows]
+
+
+@pytest.mark.integration
+def test_numbers_make_roster_entries_and_per_player_stats(database):
+    with Session(database) as session, session.begin():
+        match = _match(session)
+        rally = _rally_with(
+            session,
+            match,
+            1,
+            "away",
+            [
+                ("away", "serve", "in_play", 21.0, 0.8),
+                ("home", "reception", "ok", 22.0, 0.7),
+                ("away", "attack", "kill", 25.0, 0.9),
+            ],
+        )
+        serve, attack = _ours(session, rally)
+        home_touch = session.scalar(select(Touch).where(Touch.side == "home"))
+
+        assign(session, match.id, serve.id, 7)
+        assign(session, match.id, attack.id, 7)
+        assert _roster(session, match) == [(7, "#7", False)]
+        assert serve.roster_id == attack.roster_id is not None
+        report = match_report(session, match.id)
+        assert [(p["jersey_number"], p["attack"]["kills"]) for p in report["players"]] == [(7, 1)]
+
+        # A mistyped number leaves nothing behind once it is corrected.
+        assign(session, match.id, attack.id, 12)
+        assign(session, match.id, attack.id, 13)
+        assert _roster(session, match) == [(7, "#7", False), (13, "#13", False)]
+        assert session.scalar(select(func.count()).select_from(Player)) == 2
+
+        # A named player stays on the roster without touches; clearing the name drops it.
+        update_player(session, match.id, 13, name="  Ivan   Petrov ")
+        assign(session, match.id, attack.id, 14)
+        assert (13, "Ivan Petrov", False) in _roster(session, match)
+        listed = touches(session, match.id)
+        assert [(p["jersey_number"], p["name"], p["touches"]) for p in listed["roster"]] == [
+            (7, None, 1),
+            (13, "Ivan Petrov", 0),
+            (14, None, 1),
+        ]
+        update_player(session, match.id, 13, name="")
+        assert [row[0] for row in _roster(session, match)] == [7, 14]
+
+        # So does a libero mark; None takes a touch's number away.
+        update_player(session, match.id, 14, libero=True)
+        assign(session, match.id, attack.id, None)
+        assert attack.roster_id is None
+        assert _roster(session, match) == [(7, "#7", False), (14, "#14", True)]
+
+        for wrong in (100, -1, True, "7", 7.0):
+            with pytest.raises(ValueError, match="0 to 99"):
+                assign(session, match.id, serve.id, wrong)
+        with pytest.raises(ValueError, match="followed team"):
+            assign(session, match.id, home_touch.id, 7)
+        with pytest.raises(ValueError, match="No #21"):
+            update_player(session, match.id, 21, name="Nobody")
+        with pytest.raises(ValueError, match="200"):
+            update_player(session, match.id, 7, name="x" * 201)
+        other = _match(session, name="Other Club")
+        with pytest.raises(ValueError, match="followed team"):
+            assign(session, other.id, serve.id, 7)
+
+
+@pytest.mark.integration
+def test_listing_suggests_the_server_who_kept_serving(database):
+    with Session(database) as session, session.begin():
+        match = _match(session)
+        first = _rally_with(session, match, 1, "away", [("away", "serve", "ace", 21.0, 0.8)])
+        second = _rally_with(session, match, 2, "home", [("away", "serve", "error", 41.0, 0.8)])
+        assign(session, match.id, _ours(session, first)[0].id, 9)
+        second_serve = str(_ours(session, second)[0].id)
+        listed = touches(session, match.id)
+    assert [t["rally"] for t in listed["touches"]] == [1, 2]
+    last = listed["touches"][1]
+    assert last["id"] == second_serve
+    assert (last["jersey"], last["suggestion"], last["why"]) == (None, 9, "same serving turn")
+    assert last["clip"] == {"start": 39.5, "end": 42.0, "at": 41.0}
+    assert listed["named"] == 1
+
+
+def _video(session, match, sha=SHA) -> Video:
+    video = Video(
+        match_id=match.id,
+        original_filename="match.mp4",
+        storage_key=f"videos/{sha}.mp4",
+        sha256=sha,
+        size_bytes=1024,
+        width=1280,
+        height=720,
+        fps=30.0,
+        frame_count=3000,
+        duration_sec=100.0,
+        duration_source="stream",
+    )
+    session.add(video)
+    session.flush()
+    return video
+
+
+@pytest.mark.integration
+def test_player_boxes_come_from_detections_of_the_same_video(database, tmp_path):
+    with Session(database) as session, session.begin():
+        match = _match(session)
+        _video(session, match)
+        rally = _rally_with(
+            session,
+            match,
+            1,
+            "away",
+            [("away", "attack", "kill", 1.0, 0.8812), ("away", "set", "good", 2.0, None)],
+        )
+        attack = _ours(session, rally)[0]
+        box = [100.0, 100.0, 140.0, 200.0]
+        saved = {
+            "video_sha256": SHA,
+            "side": "near",
+            "clips": [
+                {
+                    "detections": [
+                        {"frame_index": 30, "class": "spike", "score": 0.8812, "bbox": box}
+                    ]
+                }
+            ],
+        }
+        path = tmp_path / "near.json"
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        found = player_boxes(session, match.id, [path])
+        assert set(found) == {str(attack.id)}
+        assert found[str(attack.id)]["half"] == "near"
+        assert found[str(attack.id)]["boxes"]["30"] == box
+        assert player_boxes(session, match.id, []) == {}
+
+        path.write_text(json.dumps(saved | {"video_sha256": "cd" * 32}), encoding="utf-8")
+        with pytest.raises(ValueError, match="different video"):
+            player_boxes(session, match.id, [path])
+
+
+@pytest.mark.integration
+def test_jersey_page_serves_touches_boxes_and_numbers(database, tmp_path):
+    with Session(database) as session, session.begin():
+        match = _match(session)
+        rally = _rally_with(session, match, 1, "away", [("away", "attack", "kill", 25.0, 0.9)])
+        match_id, touch_id = match.id, _ours(session, rally)[0].id
+    video = tmp_path / "match.mp4"
+    video.write_bytes(bytes(range(256)) * 4)
+    boxes = {str(touch_id): {"half": "near", "boxes": {"750": [1.0, 2.0, 3.0, 4.0]}}}
+    server = JerseyServer(("127.0.0.1", 0), sessionmaker(database), match_id, video, boxes)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def post(path, body, kind="application/json"):
+        request = urllib.request.Request(
+            base + path, data=json.dumps(body).encode(), headers={"Content-Type": kind}
+        )
+        with urllib.request.urlopen(request) as response:
+            return json.load(response)
+
+    try:
+        with urllib.request.urlopen(base + "/") as response:
+            assert b"Jersey numbers" in response.read()
+        with urllib.request.urlopen(base + "/api/touches") as response:
+            assert json.load(response)["touches"][0]["id"] == str(touch_id)
+        with urllib.request.urlopen(base + "/api/boxes") as response:
+            assert json.load(response) == boxes
+        part = urllib.request.Request(base + "/video", headers={"Range": "bytes=0-3"})
+        with urllib.request.urlopen(part) as response:
+            assert response.status == 206 and response.read() == bytes(range(4))
+
+        body = {"touch_id": str(touch_id), "jersey_number": 10}
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            post("/api/jersey", body, kind="text/plain")
+        assert refused.value.code == 404
+        listed = post("/api/jersey", body)
+        assert listed["touches"][0]["jersey"] == 10 and listed["named"] == 1
+        listed = post("/api/player", {"jersey_number": 10, "name": "Setter", "libero": False})
+        assert listed["roster"] == [
+            {"jersey_number": 10, "name": "Setter", "libero": False, "touches": 1}
+        ]
+        for wrong in ({**body, "jersey_number": 100}, {"touch_id": 5, "jersey_number": 1}, []):
+            with pytest.raises(urllib.error.HTTPError) as rejected:
+                post("/api/jersey", wrong)
+            assert rejected.value.code == 400
+    finally:
+        server.shutdown()
+        server.server_close()

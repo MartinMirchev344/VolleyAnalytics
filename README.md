@@ -16,6 +16,8 @@ pipeline follows Metalurg Pernik.
   (`match-detect`, `match-import`, `stats`).
 - **Point review:** a person checks how each point was won on a local page (`review`).
   All 128 points of the match are reviewed.
+- **Jersey numbers:** a person gives the followed team's touches their players' numbers on
+  a local page (`jerseys`), so `stats` has per-player rows.
 - **Rally render:** `render-rally` shows one rally with tracked players, the ball path,
   the touches the model saw and the point. The showcase rally is set 1 #10, a 7:3 kill
   at 7:06.8–7:16.5.
@@ -272,6 +274,24 @@ nothing and prints how often the fresh calls agree with the reviewed ones, per s
 .\.venv\Scripts\python.exe -m volleyanalytics review --match-id <match-uuid> --summary
 ```
 
+`jerseys` names the followed team's players, touch by touch, on a local page that only
+this computer can open. It plays each touch from 1.5 s before it and stops on it. With
+`--detections` (the saved `match-detect` files) it boxes the player the model saw doing
+the touch and zooms in on them; for any touch, a click on the video zooms there. The
+reviewer types the jersey number and presses Enter. A number becomes the match's roster
+entry for it, named "#N" until a name is typed in the roster table, which also marks the
+libero. The touch points at that entry, so `stats` gives per-player rows. A number no
+touch uses any more is dropped unless it was named or marked libero. A serve suggests
+the number of another serve in the same serving turn, or six turns before or after it in
+the set (serving turns go round the six players). A set suggests the number that set most
+often in that set. Enter takes the suggestion. A serve known only from the scoreboard
+plays from 5 s to 20 s after the score last changed. A touch added in point review plays
+the end of the rally.
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics jerseys --match-id <match-uuid> --detections outputs/match/near-v1.json outputs/match/far-v1.json
+```
+
 `render-rally` puts one rally on video with everything known about it. It tracks the
 players afresh, colouring those on the followed team's half. It links the saved ball
 detections into a path, drawn hollow where a short gap is filled in. It boxes each touch
@@ -327,8 +347,9 @@ four kinds:
   rally. Only 4 of 9 attacks were found, and the touch that ends a rally is often missed,
   so it is inferred from the last touch seen.
 - **No player identity.** Track IDs are anonymous, switch after occlusion or re-entry,
-  and are not jersey numbers. The box score is therefore per team; per-player rows need a
-  person to match tracks to the roster.
+  and are not jersey numbers. Per-player rows come only from numbers a person gives on
+  the `jerseys` page. Suggestions there follow the serving order and the usual setter,
+  and they do not see substitutions.
 - **Court filter.** Calibration does not make footpoints exact, and a person inside the
   playable area is not always a player. A camera move needs a new calibration (this
   match has two).

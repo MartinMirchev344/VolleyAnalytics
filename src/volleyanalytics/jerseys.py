@@ -1,4 +1,4 @@
-"""Name the followed team's players by jersey number, touch by touch, on a local page.
+"""Check the followed team's touches and name their players, on a local page.
 
 The page plays each of the followed team's touches and, where the action model saw the
 touch, zooms in on the player's box (see `showcase.touch_boxes`). The reviewer types the
@@ -12,6 +12,14 @@ serves, and its serving turns go round its six players, so a serve gets the numb
 another serve in the same turn, else of the turn six (twelve, ...) before or after it in
 the set. A set gets the number that set most often in that set, once it is seen twice.
 Nothing else is suggested.
+
+The page also corrects the touches the model saw. A touch that was none of the followed
+team's ball contacts (nobody touched the ball, say a block without contact; it was the
+other team; or it is listed twice, as when a serve already known from the scoreboard is
+seen as an attack) is rejected: it stays stored, out of the box score. A touch of the
+wrong skill gets its skill, and the model's skill and grade are kept (`model_skill`,
+`model_grade`). A serve is never corrected to or from: the scoreboard says who served.
+A reviewed rally keeps its reviewed call: the decision is applied again after a change.
 """
 
 import json
@@ -24,8 +32,16 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from volleyanalytics.models import MatchRoster, Player, SetLineup, Touch, Video
-from volleyanalytics.review import ReviewHandler, _followed, match_video, rallies
+from volleyanalytics.boxscore import NEUTRAL
+from volleyanalytics.models import MatchRoster, Player, Rally, SetLineup, Touch, Video
+from volleyanalytics.review import (
+    ReviewHandler,
+    _followed,
+    decide,
+    match_video,
+    rallies,
+    reviewed_call,
+)
 
 # A touch with a time plays from CLIP_BEFORE_SEC before it to CLIP_AFTER_SEC after, then
 # stops on the touch. A serve known only from the scoreboard plays SERVE_FROM_SEC to
@@ -39,6 +55,8 @@ END_CLIP_SEC = 6.0
 END_TAIL_SEC = 0.5
 SERVER_CYCLE = 6  # serving turns go round six players
 MIN_SETTER_SETS = 2
+# Skills a touch the model saw can be corrected to (a serve comes from the scoreboard).
+SKILLS = ("reception", "dig", "set", "attack", "block", "freeball")
 
 
 def placeholder(number: int) -> str:
@@ -54,9 +72,7 @@ def _jersey(value) -> int:
 def assign(session: Session, match_id: UUID, touch_id: UUID, number: int | None) -> None:
     """Give a followed-team touch to the player wearing `number`; None takes it away."""
     followed = _followed(session, match_id)
-    touch = session.get(Touch, touch_id)
-    if touch is None or touch.match_id != match_id or touch.side != followed:
-        raise ValueError(f"No touch {touch_id} of the followed team in match {match_id}.")
+    touch = _our_touch(session, match_id, touch_id, followed)
     if number is None:
         touch.roster_id = None
     else:
@@ -73,6 +89,62 @@ def assign(session: Session, match_id: UUID, touch_id: UUID, number: int | None)
         touch.roster_id = entry.id
     session.flush()
     _drop_unused(session, match_id)
+
+
+def correct(
+    session: Session,
+    match_id: UUID,
+    touch_id: UUID,
+    *,
+    rejected: bool | None = None,
+    skill: str | None = None,
+) -> None:
+    """Reject a touch the model saw or bring it back, or give it its right skill (see the
+    module notes); one change at a time."""
+    followed = _followed(session, match_id)
+    touch = _our_touch(session, match_id, touch_id, followed)
+    if touch.source != "model":
+        raise ValueError("Only touches the model saw are corrected here; use point review.")
+    if (rejected is None) == (skill is None):
+        raise ValueError("Send either rejected or skill.")
+    if rejected is not None and not isinstance(rejected, bool):
+        raise ValueError("Rejected must be true or false.")
+    if skill is not None:
+        if (touch.model_skill or touch.skill) == "serve" or skill == "serve":
+            raise ValueError(
+                "A serve's skill does not change: the scoreboard says who served. "
+                "Reject a touch that is a serve listed twice."
+            )
+        if skill not in SKILLS:
+            raise ValueError(f"Skill must be one of {list(SKILLS)}.")
+        if touch.review_status == "rejected":
+            raise ValueError("Bring the touch back before correcting its skill.")
+    rally = session.get(Rally, touch.rally_id)
+    call = reviewed_call(session, rally, followed)
+
+    if rejected is not None:
+        if rejected and touch.model_skill is not None:  # no decided grade stays on it
+            touch.grade = NEUTRAL[touch.skill]
+        elif rejected and touch.model_grade is not None:
+            touch.grade, touch.model_grade = touch.model_grade, None  # the model's grade
+        touch.review_status = "rejected" if rejected else "unreviewed"
+    elif skill == touch.model_skill:  # back to what the model saw
+        touch.skill, touch.grade = skill, touch.model_grade
+        touch.model_skill = touch.model_grade = None
+    elif skill != touch.skill:
+        if touch.model_skill is None:
+            touch.model_skill, touch.model_grade = touch.skill, touch.model_grade or touch.grade
+        touch.skill, touch.grade = skill, NEUTRAL[skill]
+    session.flush()
+    if call is not None:
+        decide(session, match_id, rally.id, call)
+
+
+def _our_touch(session: Session, match_id: UUID, touch_id: UUID, followed: str) -> Touch:
+    touch = session.get(Touch, touch_id)
+    if touch is None or touch.match_id != match_id or touch.side != followed:
+        raise ValueError(f"No touch {touch_id} of the followed team in match {match_id}.")
+    return touch
 
 
 def update_player(
@@ -226,11 +298,7 @@ def touches(session: Session, match_id: UUID) -> dict:
     rows = session.execute(
         select(Touch, MatchRoster.jersey_number)
         .outerjoin(MatchRoster, MatchRoster.id == Touch.roster_id)
-        .where(
-            Touch.match_id == match_id,
-            Touch.side == followed,
-            Touch.review_status != "rejected",
-        )
+        .where(Touch.match_id == match_id, Touch.side == followed)
     ).all()
     found = []
     for touch, jersey in rows:
@@ -247,18 +315,23 @@ def touches(session: Session, match_id: UUID) -> dict:
             "rally_end_sec": rally["end_sec"],
             "sequence": touch.sequence,
             "skill": touch.skill,
+            "model_skill": touch.model_skill,
             "grade": touch.grade,
             "source": touch.source,
             "video_sec": touch.video_sec,
+            "rejected": touch.review_status == "rejected",
             "jersey": jersey,
         }
         entry["clip"] = clip(entry, rally)
         found.append(entry)
     found.sort(key=lambda t: (t["set"], t["rally"], t["sequence"]))
-    served = {t["rally_id"] for t in found if t["skill"] == "serve"}
-    suggest(found, serving_turns(listed["rallies"], followed, served))
+    live = [t for t in found if not t["rejected"]]
+    served = {t["rally_id"] for t in live if t["skill"] == "serve"}
+    for touch in found:
+        touch["suggestion"] = touch["why"] = None
+    suggest(live, serving_turns(listed["rallies"], followed, served))
 
-    counts = Counter(t["jersey"] for t in found if t["jersey"] is not None)
+    counts = Counter(t["jersey"] for t in live if t["jersey"] is not None)
     roster = session.execute(
         select(MatchRoster.jersey_number, MatchRoster.is_libero, Player.display_name)
         .join(Player, Player.id == MatchRoster.player_id)
@@ -271,6 +344,7 @@ def touches(session: Session, match_id: UUID) -> dict:
         "followed_side": followed,
         "fps": video.fps if video else None,
         "touches": found,
+        "checked": len(live),
         "named": sum(counts.values()),
         "roster": [
             {
@@ -304,11 +378,16 @@ def player_boxes(session: Session, match_id: UUID, detections: list[Path]) -> di
             Touch.side == followed,
             Touch.confidence.is_not(None),
             Touch.video_sec.is_not(None),
-            Touch.skill.in_(SKILL_TO_CLASS),
+            func.coalesce(Touch.model_skill, Touch.skill).in_(SKILL_TO_CLASS),
         )
     ).all()
     asked = [
-        {"sequence": n, "skill": t.skill, "confidence": t.confidence, "video_sec": t.video_sec}
+        {
+            "sequence": n,
+            "skill": t.model_skill or t.skill,  # the class the model saw
+            "confidence": t.confidence,
+            "video_sec": t.video_sec,
+        }
         for n, t in enumerate(rows)
     ]
     return {
@@ -350,7 +429,7 @@ class JerseyHandler(ReviewHandler):
 
     def do_POST(self):  # noqa: N802
         # Only JSON, as in point review: another site cannot send it without a preflight.
-        if self.path not in ("/api/jersey", "/api/player") or not self.headers.get(
+        if self.path not in ("/api/jersey", "/api/player", "/api/touch") or not self.headers.get(
             "Content-Type", ""
         ).startswith("application/json"):
             self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
@@ -363,6 +442,14 @@ class JerseyHandler(ReviewHandler):
             with self.server.sessions.begin() as session:
                 if self.path == "/api/jersey":
                     assign(session, match_id, UUID(body["touch_id"]), body["jersey_number"])
+                elif self.path == "/api/touch":
+                    correct(
+                        session,
+                        match_id,
+                        UUID(body["touch_id"]),
+                        rejected=body.get("rejected"),
+                        skill=body.get("skill"),
+                    )
                 else:
                     update_player(
                         session,

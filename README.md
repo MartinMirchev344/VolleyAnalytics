@@ -16,8 +16,9 @@ pipeline follows Metalurg Pernik.
   (`match-detect`, `match-import`, `stats`).
 - **Point review:** a person checks how each point was won on a local page (`review`).
   All 128 points of the match are reviewed.
-- **Jersey numbers:** a person gives the followed team's touches their players' numbers on
-  a local page (`jerseys`), so `stats` has per-player rows.
+- **Touch check and jersey numbers:** on a local page (`jerseys`) a person rejects touches
+  that were none of the followed team's, corrects wrong skills, and gives each touch its
+  player's number, so `stats` has per-player rows.
 - **Rally render:** `render-rally` shows one rally with tracked players, the ball path,
   the touches the model saw and the point. The showcase rally is set 1 #10, a 7:3 kill
   at 7:06.8–7:16.5.
@@ -287,6 +288,17 @@ the set (serving turns go round the six players). A set suggests the number that
 often in that set. Enter takes the suggestion. A serve known only from the scoreboard
 plays from 5 s to 20 s after the score last changed. A touch added in point review plays
 the end of the rally.
+
+The same page corrects the touches the model saw. X rejects a touch that was none of the
+team's ball contacts: nobody touched the ball (a block without contact, a player standing
+still), it was the other team, or it is listed twice (a serve already known from the
+scoreboard, seen as an attack). A rejected touch stays stored for measuring the model and
+leaves the box score; X brings it back. The skill buttons correct a wrong skill; the
+model's skill and grade stay in `model_skill` and `model_grade`. A serve's skill never
+changes, since the scoreboard says who served. A reviewed rally keeps its reviewed call,
+because the decision is applied again after each change. Point review counts the
+model's call as the model made it, with rejected touches and model skills. A rerun of
+`match-import --replace-match` refuses a match with corrected skills or jersey numbers.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics jerseys --match-id <match-uuid> --detections outputs/match/near-v1.json outputs/match/far-v1.json

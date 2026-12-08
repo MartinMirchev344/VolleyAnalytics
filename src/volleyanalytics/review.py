@@ -11,6 +11,11 @@ added when the model never saw it), and any other deciding grade the model gave 
 neutral. A changed model touch keeps its own grade in `model_grade`, so how often the
 model called the point right can be measured. Deciding again first restores what the
 model said; no decision (`None`) restores it and marks the rally unreviewed.
+
+Touches a person checked on the jersey page stay checked: a rejected touch (no touch,
+the other team's, or listed twice) takes no part, and a touch whose skill was corrected
+keeps its skill (and the model's grade in `model_grade`). The model's call still reads
+what the model said, rejected touches and model skills included.
 """
 
 import json
@@ -73,8 +78,25 @@ def point_call(touches: list[tuple[str, str, str]], winner: str, followed: str) 
 
 
 def model_view(touches: list[Touch]) -> list[tuple[str, str, str]]:
-    """The touches as the model left them: its own grades, without touches people added."""
-    return [(t.side, t.skill, t.model_grade or t.grade) for t in touches if t.source != "human"]
+    """The touches as the model left them: its own skills and grades, rejected touches
+    included, without touches people added."""
+    return [
+        (t.side, t.model_skill or t.skill, t.model_grade or t.grade)
+        for t in touches
+        if t.source != "human"
+    ]
+
+
+def reviewed_call(session: Session, rally: Rally, followed: str) -> str | None:
+    """How a reviewed rally's point was won, from its touches; None if not reviewed."""
+    if rally.review_status not in ("confirmed", "corrected") or rally.winning_side is None:
+        return None
+    kept = session.scalars(
+        select(Touch)
+        .where(Touch.rally_id == rally.id, Touch.review_status != "rejected")
+        .order_by(Touch.sequence)
+    ).all()
+    return point_call([(t.side, t.skill, t.grade) for t in kept], rally.winning_side, followed)
 
 
 def _other(side: str) -> str:
@@ -105,13 +127,15 @@ def decide(session: Session, match_id: UUID, rally_id: UUID, decision: str | Non
         select(Touch).where(Touch.rally_id == rally.id).order_by(Touch.sequence)
     ).all()
     ours = []
-    for touch in touches:  # back to what the model said
-        if touch.side != followed:
+    for touch in touches:  # back to what the model said, as the touches were checked
+        if touch.side != followed or touch.review_status == "rejected":
             continue
         if touch.source == "human":
             session.delete(touch)
             continue
-        if touch.model_grade is not None:
+        if touch.model_skill is not None:  # the model's grade belongs to the model's skill
+            touch.grade = NEUTRAL[touch.skill]
+        elif touch.model_grade is not None:
             touch.grade, touch.model_grade = touch.model_grade, None
         touch.review_status = "unreviewed"
         ours.append(touch)
@@ -155,7 +179,9 @@ def decide(session: Session, match_id: UUID, rally_id: UUID, decision: str | Non
 
 
 def _regrade(touch: Touch, grade: str) -> None:
-    touch.model_grade, touch.grade, touch.review_status = touch.grade, grade, "corrected"
+    if touch.model_skill is None:  # else model_grade already holds the model's grade
+        touch.model_grade = touch.grade
+    touch.grade, touch.review_status = grade, "corrected"
 
 
 def rallies(session: Session, match_id: UUID) -> dict:
@@ -173,9 +199,7 @@ def rallies(session: Session, match_id: UUID) -> dict:
     ).all()
     touches: dict[UUID, list[Touch]] = {}
     for touch in session.scalars(
-        select(Touch)
-        .where(Touch.match_id == match_id, Touch.review_status != "rejected")
-        .order_by(Touch.sequence)
+        select(Touch).where(Touch.match_id == match_id).order_by(Touch.sequence)
     ):
         touches.setdefault(touch.rally_id, []).append(touch)
     listed, score = [], {}
@@ -184,6 +208,7 @@ def rallies(session: Session, match_id: UUID) -> dict:
         if rally.winning_side:
             points[rally.winning_side] += 1
         found = touches.get(rally.id, [])
+        kept = [t for t in found if t.review_status != "rejected"]
         reviewed = rally.review_status in ("confirmed", "corrected")
         entry = {
             "id": str(rally.id),
@@ -200,9 +225,9 @@ def rallies(session: Session, match_id: UUID) -> dict:
             "reviewed": reviewed,
         }
         if rally.winning_side and rally.end_sec is not None:
-            seen = [t.video_sec for t in found if t.side == followed and t.video_sec is not None]
+            seen = [t.video_sec for t in kept if t.side == followed and t.video_sec is not None]
             start = seen[-1] - LEAD_SEC if seen else rally.end_sec - NO_TOUCH_SEC
-            view = [(t.side, t.skill, t.grade) for t in found]
+            view = [(t.side, t.skill, t.grade) for t in kept]
             entry |= {
                 "clip_start_sec": max(start, rally.start_sec or 0.0, 0.0),
                 "options": options(rally, followed),

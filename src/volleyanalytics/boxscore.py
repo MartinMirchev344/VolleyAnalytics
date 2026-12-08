@@ -569,15 +569,13 @@ def _replace_match_records(
     if match is None:
         raise ValueError(f"No match with ID {match_id}.")
     for table in (Rally, Touch):
-        kept = session.scalar(
-            select(func.count())
-            .select_from(table)
-            .where(
-                table.match_id == match_id,
-                (table.review_status != "unreviewed") | (table.source == "human"),
-            )
+        kept = (table.review_status != "unreviewed") | (table.source == "human")
+        if table is Touch:  # a corrected skill or a jersey number is a person's work too
+            kept = kept | Touch.model_skill.is_not(None) | Touch.roster_id.is_not(None)
+        found = session.scalar(
+            select(func.count()).select_from(table).where(table.match_id == match_id, kept)
         )
-        if kept:
+        if found:
             raise ValueError(
                 f"Match {match_id} has reviewed or hand-entered {table.__tablename__}; "
                 "import into a new match instead."

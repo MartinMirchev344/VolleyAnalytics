@@ -33,6 +33,10 @@ SIDE_CHECK = "side IN ('home', 'away')"
 SOURCE_CHECK = "source IN ('human', 'model', 'scoreboard')"
 CONFIDENCE_CHECK = "confidence IS NULL OR confidence BETWEEN 0 AND 1"
 REVIEW_CHECK = "review_status IN ('unreviewed', 'confirmed', 'corrected', 'rejected')"
+MODEL_SKILL_CHECK = (
+    "model_skill IS NULL OR model_skill IN "
+    "('serve', 'reception', 'set', 'attack', 'block', 'dig', 'freeball')"
+)
 # Allowed grades per skill. 'error' always means the touch lost the rally; an attack
 # 'blocked' means it was stuffed for a point. DataVolley equivalents: ace/kill/point = #.
 SKILL_GRADE_CHECK = (
@@ -236,6 +240,7 @@ class Touch(Base):
         CheckConstraint("sequence >= 1", name="positive_sequence"),
         CheckConstraint(SIDE_CHECK, name="valid_side"),
         CheckConstraint(SKILL_GRADE_CHECK, name="valid_skill_grade"),
+        CheckConstraint(MODEL_SKILL_CHECK, name="valid_model_skill"),
         CheckConstraint("video_sec IS NULL OR video_sec >= 0", name="nonnegative_video_sec"),
         CheckConstraint(SOURCE_CHECK, name="valid_source"),
         CheckConstraint(CONFIDENCE_CHECK, name="valid_confidence"),
@@ -263,6 +268,8 @@ class Touch(Base):
     grade: Mapped[str] = mapped_column(String(16))
     # A model's own grade, kept when a review changed it (to measure the model).
     model_grade: Mapped[str | None] = mapped_column(String(16))
+    # A model's own skill, kept when a person corrected it (with its grade in model_grade).
+    model_skill: Mapped[str | None] = mapped_column(String(16))
     video_sec: Mapped[float | None] = mapped_column(Float)
     source: Mapped[str] = mapped_column(String(16))
     confidence: Mapped[float | None] = mapped_column(Float)

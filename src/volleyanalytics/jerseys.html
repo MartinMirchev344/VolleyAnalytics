@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Jersey numbers</title>
+<title>Touches and jersey numbers</title>
 <style>
   :root { --bg: #f6f7f9; --panel: #fff; --line: #dde1e6; --text: #1d232b; --muted: #66707c;
           --accent: #2458c6; --ok: #1f8a4c; }
@@ -21,6 +21,8 @@
   #list .skill { flex: 1; }
   #list .number { font-variant-numeric: tabular-nums; }
   #list .guess { color: var(--muted); }
+  #list .rejected .skill { text-decoration: line-through; color: var(--muted); }
+  #list .fixed .skill::after { content: " *"; color: var(--accent); }
   main { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; overflow-y: auto; }
   header { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
   header h1 { font-size: 16px; margin: 0; }
@@ -41,6 +43,14 @@
   kbd { font: 12px ui-monospace, monospace; background: #eef1f5; border: 1px solid var(--line);
         border-radius: 3px; padding: 0 4px; }
   #error { color: #b42318; min-height: 1.4em; }
+  #check { display: flex; flex-direction: column; gap: 6px; padding-top: 6px;
+           border-top: 1px solid var(--line); }
+  #check button { padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px;
+                  background: var(--panel); font: inherit; cursor: pointer; color: inherit; }
+  #check button.chosen { background: #e3ebfb; border-color: var(--accent); }
+  #check button.model { box-shadow: inset 0 -2px 0 #aab2bd; }
+  #skills { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  #check[hidden] { display: none; }
   h2 { font-size: 15px; margin: 6px 0 0; }
   #roster { border-collapse: collapse; }
   #roster td, #roster th { padding: 3px 8px; border-bottom: 1px solid var(--line); text-align: left; }
@@ -52,7 +62,7 @@
 <nav id="list" aria-label="Touches"></nav>
 <main>
   <header>
-    <h1 id="title">Jersey numbers</h1>
+    <h1 id="title">Touches and jersey numbers</h1>
     <span id="progress"></span>
   </header>
   <div id="stage">
@@ -67,11 +77,16 @@
       <input id="jersey" inputmode="numeric" maxlength="2" autocomplete="off" spellcheck="false">
       <div id="hint"></div>
       <div id="error" role="alert"></div>
+      <div id="check">
+        <button id="reject"></button>
+        <div id="skills"></div>
+      </div>
     </aside>
   </div>
   <div id="keys">
     Type the number and <kbd>Enter</kbd> (an empty <kbd>Enter</kbd> skips) &middot;
-    <kbd>Del</kbd> take the number away &middot; <kbd>N</kbd>/<kbd>P</kbd> next/previous &middot;
+    <kbd>Del</kbd> take the number away &middot; <kbd>X</kbd> no touch of ours, or back &middot;
+    <kbd>N</kbd>/<kbd>P</kbd> next/previous &middot;
     <kbd>J</kbd> next without a number &middot; <kbd>R</kbd> replay &middot; <kbd>W</kbd> whole rally &middot;
     <kbd>Space</kbd> play/pause &middot; <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> one frame
     (<kbd>Shift</kbd> 1 s) &middot; click the video to zoom there, <kbd>C</kbd> back to the box &middot;
@@ -89,6 +104,7 @@ const SKILLS = {
   serve: "Serve", reception: "Reception", set: "Set", attack: "Attack", block: "Block",
   dig: "Dig", freeball: "Free ball", fault: "Fault",
 };
+const CHECK_SKILLS = ["reception", "dig", "set", "attack", "block", "freeball"];
 const SOURCES = {
   model: "seen by the model",
   scoreboard: "known from the scoreboard only: watch for the serve",
@@ -193,7 +209,8 @@ function renderList() {
       ? el("span", {className: "number"}, `#${t.jersey}`)
       : el("span", {className: "number guess"}, t.suggestion !== null ? `#${t.suggestion}?` : "");
     list.append(el("button", {
-      className: [t.jersey !== null ? "named" : "", i === index ? "current" : ""].join(" "),
+      className: [t.jersey !== null && !t.rejected ? "named" : "", i === index ? "current" : "",
+                  t.rejected ? "rejected" : "", t.model_skill ? "fixed" : ""].join(" "),
       onclick: () => show(i),
     }, el("span", {className: "dot"}), el("span", {className: "rally"}, String(t.rally)),
        el("span", {className: "skill"}, SKILLS[t.skill] || t.skill), number));
@@ -203,20 +220,21 @@ function renderList() {
 
 function renderProgress() {
   const players = data.roster.length;
+  const rejected = data.touches.length - data.checked;
   $("progress").textContent =
-    `${data.named} of ${data.touches.length} touches have a number - ` +
-    `${players} player${players === 1 ? "" : "s"}`;
+    `${data.named} of ${data.checked} touches have a number - ` +
+    `${players} player${players === 1 ? "" : "s"} - ${rejected} rejected`;
 }
 
 function renderRoster() {
   $("roster").tBodies[0].replaceChildren(...data.roster.map(p => {
     const name = el("input", {className: "name", value: p.name || "", placeholder: `#${p.jersey_number}`});
     name.addEventListener("change", () => send("/api/player",
-      {jersey_number: p.jersey_number, name: name.value}, false));
+      {jersey_number: p.jersey_number, name: name.value}, "list"));
     name.addEventListener("keydown", e => { if (e.key === "Enter") name.blur(); });
     const libero = el("input", {type: "checkbox", checked: p.libero});
     libero.addEventListener("change", () => send("/api/player",
-      {jersey_number: p.jersey_number, libero: libero.checked}, false));
+      {jersey_number: p.jersey_number, libero: libero.checked}, "list"));
     return el("tr", {}, el("td", {}, String(p.jersey_number)), el("td", {}, name),
               el("td", {}, libero), el("td", {className: "count"}, String(p.touches)));
   }));
@@ -236,17 +254,47 @@ function show(i) {
   focus = null;
   error("");
   const when = t.video_sec !== null ? `at ${clock(t.video_sec)}, ` : "";
+  const said = t.model_skill ? ` - the model said ${SKILLS[t.model_skill] || t.model_skill}` : "";
   $("touch").replaceChildren(
     `Set ${t.set}, rally ${t.rally} (${t.score.home}-${t.score.away}): `,
     el("b", {}, `${SKILLS[t.skill] || t.skill}, ${t.grade}`),
-    el("div", {className: "muted"}, when + (SOURCES[t.source] || t.source)));
-  $("hint").textContent = t.jersey !== null
-    ? `#${t.jersey} given. Enter keeps it; Del takes it away.`
+    el("div", {className: "muted"}, when + (SOURCES[t.source] || t.source) + said));
+  $("hint").textContent = t.rejected
+    ? "Rejected: no touch of ours. X brings it back; Enter goes on."
+    : t.jersey !== null ? `#${t.jersey} given. Enter keeps it; Del takes it away.`
     : t.suggestion !== null ? `Enter for #${t.suggestion} (${t.why}).`
     : "Type the number, or Enter to skip.";
+  renderCheck(t);
   resetInput();
   renderList();
   play();
+}
+
+function renderCheck(t) {
+  const check = $("check"), model = t.source === "model";
+  check.hidden = !model;
+  if (!model) return;
+  $("reject").replaceChildren(el("kbd", {}, "X"), " ", t.rejected
+    ? "Bring the touch back"
+    : "No touch of ours: none, the other team's, or listed twice");
+  $("reject").onclick = () => toggleRejected();
+  const skills = $("skills");
+  if (t.rejected || t.skill === "serve") {
+    skills.replaceChildren(t.rejected ? "" : "A serve keeps its skill: the board says who served.");
+    return;
+  }
+  const original = t.model_skill || t.skill;
+  skills.replaceChildren("It was: ", ...CHECK_SKILLS.map(skill => el("button", {
+    className: [skill === t.skill ? "chosen" : "", skill === original ? "model" : ""].join(" "),
+    title: skill === original ? "What the model saw" : "",
+    onclick: () => { if (skill !== t.skill) send("/api/touch", {touch_id: t.id, skill}, "stay"); },
+  }, SKILLS[skill])));
+}
+
+function toggleRejected() {
+  const t = current();
+  if (t.source !== "model") return;
+  send("/api/touch", {touch_id: t.id, rejected: !t.rejected}, t.rejected ? "stay" : "next");
 }
 
 function play() {
@@ -266,11 +314,11 @@ function wholeRally() {
 }
 
 function nextWithout(from) {
-  const after = data.touches.findIndex((x, k) => k > from && x.jersey === null);
+  const after = data.touches.findIndex((x, k) => k > from && x.jersey === null && !x.rejected);
   return after < 0 ? Math.min(from + 1, data.touches.length - 1) : after;
 }
 
-async function send(path, body, advance) {
+async function send(path, body, then) {
   if (busy) return;
   busy = true;
   try {
@@ -282,8 +330,8 @@ async function send(path, body, advance) {
     data = answer;
     renderProgress();
     renderRoster();
-    if (advance) show(nextWithout(index));
-    else if (path === "/api/jersey") show(index);
+    if (then === "next") show(nextWithout(index));
+    else if (then === "stay") show(index);
     else renderList();
   } finally {
     busy = false;
@@ -292,15 +340,16 @@ async function send(path, body, advance) {
 
 function enter() {
   const text = input.value.trim(), t = current();
+  if (t.rejected) { show(nextWithout(index)); return; }
   if (text === "") {
-    if (t.jersey !== null) send("/api/jersey", {touch_id: t.id, jersey_number: null}, false);
+    if (t.jersey !== null) send("/api/jersey", {touch_id: t.id, jersey_number: null}, "stay");
     else show(nextWithout(index));
     return;
   }
   if (!/^\d{1,2}$/.test(text)) { error("Type a number from 0 to 99."); return; }
   const number = Number(text);
   if (number === t.jersey) { show(nextWithout(index)); return; }
-  send("/api/jersey", {touch_id: t.id, jersey_number: number}, true);
+  send("/api/jersey", {touch_id: t.id, jersey_number: number}, "next");
 }
 
 function step(seconds) {
@@ -320,11 +369,11 @@ async function load() {
     entry.last = Math.max(...frames);
   }
   data = answer;
-  $("title").textContent = `Jersey numbers - ${data.teams[data.followed_side]}`;
+  $("title").textContent = `Touches and jersey numbers - ${data.teams[data.followed_side]}`;
   renderProgress();
   renderRoster();
   if (!data.touches.length) { error("The followed team has no touches in this match."); return; }
-  const first = data.touches.findIndex(t => t.jersey === null);
+  const first = data.touches.findIndex(t => t.jersey === null && !t.rejected);
   show(first < 0 ? 0 : first);
 }
 
@@ -361,7 +410,7 @@ document.addEventListener("keydown", e => {
   else if (key === "Escape") resetInput();
   else if (key === "Delete") {
     if (current().jersey !== null) {
-      send("/api/jersey", {touch_id: current().id, jersey_number: null}, false);
+      send("/api/jersey", {touch_id: current().id, jersey_number: null}, "stay");
     }
   }
   else if (lower === "n" || key === "ArrowDown") show(index + 1);
@@ -370,6 +419,7 @@ document.addEventListener("keydown", e => {
   else if (lower === "r") play();
   else if (lower === "w") wholeRally();
   else if (lower === "c") focus = null;
+  else if (lower === "x") toggleRejected();
   else if (key === " ") { if (video.paused) { stopAt = null; video.play().catch(() => {}); } else video.pause(); }
   else if (key === "ArrowLeft") step(e.shiftKey ? -1 : -1 / data.fps);
   else if (key === "ArrowRight") step(e.shiftKey ? 1 : 1 / data.fps);

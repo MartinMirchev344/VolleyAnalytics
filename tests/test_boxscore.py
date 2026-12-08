@@ -15,7 +15,7 @@ from volleyanalytics.boxscore import (
     match_touches,
     summary,
 )
-from volleyanalytics.models import Rally
+from volleyanalytics.models import Rally, Touch
 from volleyanalytics.stats import match_report
 
 FPS = 30.0
@@ -210,6 +210,20 @@ def test_import_stores_rallies_and_touches_for_the_box_score(database):
         session.execute(update(Rally).values(review_status="confirmed"))
         session.commit()
         with pytest.raises(ValueError, match="reviewed or hand-entered rallies"):
+            import_box_score(
+                session,
+                records,
+                home_team="Away Club",
+                away_team="Home Club",
+                competition=None,
+                replace_match=UUID(stored["match_id"]),
+            )
+        session.rollback()
+        # A skill a person corrected counts as their work too (so does a jersey number).
+        session.execute(update(Rally).values(review_status="unreviewed"))
+        session.execute(update(Touch).where(Touch.skill == "attack").values(model_skill="block"))
+        session.commit()
+        with pytest.raises(ValueError, match="reviewed or hand-entered touches"):
             import_box_score(
                 session,
                 records,

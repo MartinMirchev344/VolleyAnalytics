@@ -1,4 +1,5 @@
-"""Jersey numbers: suggestions, roster entries made from numbers, and the local page."""
+"""Touch checks and jersey numbers: suggestions, roster entries made from numbers,
+corrections that keep the reviewed call, and the local page."""
 
 import json
 import threading
@@ -13,6 +14,7 @@ from volleyanalytics.jerseys import (
     JerseyServer,
     assign,
     clip,
+    correct,
     player_boxes,
     serving_turns,
     suggest,
@@ -20,6 +22,7 @@ from volleyanalytics.jerseys import (
     update_player,
 )
 from volleyanalytics.models import Match, MatchRoster, Player, Rally, Team, Touch, Video
+from volleyanalytics.review import decide, rallies
 from volleyanalytics.stats import match_report
 
 SHA = "ab" * 32
@@ -332,7 +335,7 @@ def test_jersey_page_serves_touches_boxes_and_numbers(database, tmp_path):
 
     try:
         with urllib.request.urlopen(base + "/") as response:
-            assert b"Jersey numbers" in response.read()
+            assert b"jersey numbers" in response.read()
         with urllib.request.urlopen(base + "/api/touches") as response:
             assert json.load(response)["touches"][0]["id"] == str(touch_id)
         with urllib.request.urlopen(base + "/api/boxes") as response:
@@ -351,6 +354,8 @@ def test_jersey_page_serves_touches_boxes_and_numbers(database, tmp_path):
         assert listed["roster"] == [
             {"jersey_number": 10, "name": "Setter", "libero": False, "touches": 1}
         ]
+        listed = post("/api/touch", {"touch_id": str(touch_id), "rejected": True})
+        assert listed["touches"][0]["rejected"] and listed["checked"] == 0
         for wrong in ({**body, "jersey_number": 100}, {"touch_id": 5, "jersey_number": 1}, []):
             with pytest.raises(urllib.error.HTTPError) as rejected:
                 post("/api/jersey", wrong)
@@ -358,3 +363,92 @@ def test_jersey_page_serves_touches_boxes_and_numbers(database, tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def _state(session, rally):
+    session.expire_all()
+    return [
+        (t.skill, t.grade, t.model_skill, t.model_grade, t.source, t.review_status)
+        for t in _ours(session, rally)
+    ]
+
+
+@pytest.mark.integration
+def test_corrections_reject_touches_and_fix_skills_keeping_the_reviewed_call(database):
+    with Session(database) as session, session.begin():
+        match = _match(session)
+        rally = _rally_with(
+            session,
+            match,
+            1,
+            "away",
+            [
+                ("away", "serve", "in_play", 21.0, 0.8),
+                ("away", "attack", "in_play", 24.0, 0.85),
+                ("away", "block", "touch", 25.0, 0.86),
+                ("away", "attack", "kill", 26.0, 0.9),
+            ],
+        )
+        serve, early, block, kill = _ours(session, rally)
+        decide(session, match.id, rally.id, "kill")
+
+        # The kill was listed twice: the reviewed kill moves to the attack left.
+        correct(session, match.id, kill.id, rejected=True)
+        assert _state(session, rally) == [
+            ("serve", "in_play", None, None, "model", "unreviewed"),
+            ("attack", "kill", None, "in_play", "model", "corrected"),
+            ("block", "touch", None, None, "model", "unreviewed"),
+            ("attack", "kill", None, None, "model", "rejected"),
+        ]
+        listed = rallies(session, match.id)["rallies"][0]
+        assert (listed["model_call"], listed["call"]) == ("kill", "kill")
+        report = match_report(session, match.id)
+        assert report["team_totals"]["away"]["attack"]["total"] == 1
+
+        correct(session, match.id, kill.id, rejected=False)  # back again
+        assert _state(session, rally)[1:4:2] == [
+            ("attack", "in_play", None, None, "model", "unreviewed"),
+            ("attack", "kill", None, None, "model", "confirmed"),
+        ]
+
+        # A block that was a dig: the model's skill and grade are kept, and stay kept
+        # through another decision, until the skill goes back.
+        correct(session, match.id, block.id, skill="dig")
+        assert _state(session, rally)[2] == ("dig", "good", "block", "touch", "model", "unreviewed")
+        decide(session, match.id, rally.id, "their_error")
+        decide(session, match.id, rally.id, "kill")
+        assert _state(session, rally)[2] == ("dig", "good", "block", "touch", "model", "unreviewed")
+        correct(session, match.id, block.id, skill="block")
+        assert _state(session, rally)[2] == ("block", "touch", None, None, "model", "unreviewed")
+
+        # A corrected touch can decide a point, and the model's grade survives it.
+        lost = _rally_with(session, match, 2, "home", [("away", "attack", "in_play", 41.0, 0.8)])
+        lost.serving_side = "home"
+        decide(session, match.id, lost.id, "their_play")
+        (wrong,) = _ours(session, lost)
+        correct(session, match.id, wrong.id, skill="reception")
+        decide(session, match.id, lost.id, "reception_error")
+        assert _state(session, lost) == [
+            ("reception", "error", "attack", "in_play", "model", "corrected")
+        ]
+        listed = rallies(session, match.id)["rallies"][1]
+        assert (listed["model_call"], listed["call"]) == ("their_play", "reception_error")
+        correct(session, match.id, wrong.id, rejected=True)  # the decision gets a new touch
+        assert [t[0:2] + t[4:] for t in _state(session, lost)] == [
+            ("reception", "ok", "model", "rejected"),
+            ("reception", "error", "human", "confirmed"),
+        ]
+
+        human = _ours(session, lost)[1]
+        for touch, change, message in (
+            (serve, {"skill": "attack"}, "serve"),
+            (early, {"skill": "serve"}, "serve"),
+            (early, {"skill": "spike"}, "one of"),
+            (early, {}, "either"),
+            (early, {"rejected": True, "skill": "dig"}, "either"),
+            (early, {"rejected": "yes"}, "true or false"),
+            (human, {"rejected": True}, "point review"),
+            (wrong, {"skill": "dig"}, "back"),
+        ):
+            with pytest.raises(ValueError, match=message):
+                correct(session, match.id, touch.id, **change)

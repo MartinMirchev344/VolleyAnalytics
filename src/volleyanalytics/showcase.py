@@ -91,7 +91,8 @@ def touch_boxes(touches: list[dict], saved: list[dict], fps: float) -> dict[int,
     for touch in touches:
         if touch["confidence"] is None or touch["video_sec"] is None:
             continue
-        kind, peak = SKILL_TO_CLASS[touch["skill"]], round(touch["video_sec"] * fps)
+        skill = touch.get("model_skill") or touch["skill"]  # the class the model saw
+        kind, peak = SKILL_TO_CLASS[skill], round(touch["video_sec"] * fps)
         matches = [
             (abs(d["score"] - touch["confidence"]), number, d["bbox"])
             for number, index in enumerate(indexes)
@@ -184,6 +185,7 @@ def rally_context(session: Session, match_id: UUID, set_number: int, rally_numbe
                 "sequence": t.sequence,
                 "side": t.side,
                 "skill": t.skill,
+                "model_skill": t.model_skill,
                 "grade": t.grade,
                 "video_sec": t.video_sec,
                 "source": t.source,

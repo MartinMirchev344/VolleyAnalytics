@@ -14,9 +14,8 @@ from collections import Counter
 from dataclasses import asdict
 from datetime import UTC, datetime
 from importlib.metadata import version
-from math import hypot, inf, isfinite
+from math import inf, isfinite
 from pathlib import Path
-from typing import NamedTuple
 from uuid import UUID, uuid4
 
 import cv2
@@ -25,7 +24,14 @@ import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from volleyanalytics.actions import SKILL_TO_CLASS, fixed_spots, moving_balls
+from volleyanalytics.actions import SKILL_TO_CLASS
+from volleyanalytics.ball import (
+    BALL_MARGIN_SEC,
+    BallSettings,
+    fixed_spots,
+    moving_balls,
+    track_ball,
+)
 from volleyanalytics.baseline import _tracker_config
 from volleyanalytics.calibration import CourtCalibration
 from volleyanalytics.models import Touch
@@ -37,12 +43,7 @@ from volleyanalytics.provenance import (
 from volleyanalytics.review import LOSING, SCORING, WON, rallies
 from volleyanalytics.video import frames_between, inspect_video
 
-# The ball moves at most STEP_PX per frame: while a track lives, a candidate further from
-# its last sighting is another object. A track lives FILL_FRAMES frames without a
-# sighting, and its gaps are filled in a straight line.
-STEP_PX = 120.0
-FILL_FRAMES = 8
-TRAIL_SEC = 0.6
+TRAIL_SEC = 0.6  # the ball trail drawn behind the ball
 # The render runs from LEAD_SEC before the first touch with a time to DECIDED_SEC after the
 # touch that decided the point, or TAIL_SEC after the score changed if that is sooner or
 # no touch decided it. The point (and the new score) shows DECIDED_SHOW_SEC after that
@@ -57,59 +58,10 @@ MAX_RENDER_SEC = 60.0
 BOX_BEFORE_SEC = 0.3
 BOX_AFTER_SEC = 0.7
 BOX_OVERLAP = 0.3
-BALL_MARGIN_SEC = 1.0  # ball detections read around the window, so its edges can link
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 WHITE, GREY, ORANGE = (255, 255, 255), (200, 200, 200), (0, 150, 255)
 GREEN, YELLOW, RED = (90, 230, 90), (0, 230, 255), (80, 80, 255)
-
-
-class BallPoint(NamedTuple):
-    x: float
-    y: float
-    seen: bool  # False where a gap in the track was filled in
-    track: int
-
-
-def track_ball(
-    moving: dict[int, list[tuple[float, float]]],
-    step: float = STEP_PX,
-    fill: int = FILL_FRAMES,
-) -> dict[int, BallPoint]:
-    """One ball position per frame, from the candidates `moving_balls` keeps.
-
-    Of several candidates the track takes the one nearest where it expects the ball (its
-    last velocity carried on). While the track lives, candidates further than `step` px
-    per frame from its last sighting are skipped; after `fill` frames without a sighting
-    the next candidate starts a new track.
-    """
-    path: dict[int, BallPoint] = {}
-    track, last, velocity = -1, None, (0.0, 0.0)
-    for frame in sorted(moving):
-        candidates = moving[frame]
-        if not candidates:
-            continue
-        gap = frame - last[0] if last else 0
-        if last and gap <= fill:
-            expected = (last[1] + velocity[0] * gap, last[2] + velocity[1] * gap)
-            near = [p for p in candidates if hypot(p[0] - last[1], p[1] - last[2]) <= step * gap]
-            if not near:
-                continue
-            x, y = min(near, key=lambda p: hypot(p[0] - expected[0], p[1] - expected[1]))
-            for between in range(1, gap):
-                share = between / gap
-                path[last[0] + between] = BallPoint(
-                    last[1] + (x - last[1]) * share, last[2] + (y - last[2]) * share, False, track
-                )
-            velocity = ((x - last[1]) / gap, (y - last[2]) / gap)
-        else:
-            track += 1
-            origin = last[1:] if last else candidates[0]
-            x, y = min(candidates, key=lambda p: hypot(p[0] - origin[0], p[1] - origin[1]))
-            velocity = (0.0, 0.0)
-        path[frame] = BallPoint(float(x), float(y), True, track)
-        last = (frame, x, y)
-    return path
 
 
 def _overlap(a: list[float], b: list[float]) -> float:
@@ -382,7 +334,7 @@ def render_rally(
     balls_path: Path,
     detections_paths: list[Path],
     output: Path,
-    ball_min_confidence: float = 0.5,
+    ball_settings: BallSettings = BallSettings(),
     start_sec: float | None = None,
     end_sec: float | None = None,
     tuned_on: list[Path] | None = None,
@@ -456,8 +408,8 @@ def render_rally(
         if first - margin <= ball["frame_index"] < end + margin
     ]
     every_ball = [ball for clip in balls["clips"] for ball in clip["balls"]]
-    spots = fixed_spots(every_ball, ball_min_confidence, fps)
-    path = track_ball(moving_balls(candidates, ball_min_confidence, fps, spots))
+    spots = fixed_spots(every_ball, fps, ball_settings)
+    path = track_ball(moving_balls(candidates, fps, ball_settings, spots), ball_settings)
     boxes = touch_boxes(touches, saved, fps)
     halves = Counter(found["half"] for found in boxes.values() if found["half"])
     for touch in touches:
@@ -538,9 +490,7 @@ def render_rally(
         "ball": {
             "detections": str(balls_path),
             "model_id": balls.get("model_id"),
-            "min_confidence": ball_min_confidence,
-            "step_px": STEP_PX,
-            "fill_frames": FILL_FRAMES,
+            "settings": asdict(ball_settings),
             "fixed_spots": spots,
             "frames_seen": sum(p.seen and first <= f < end for f, p in path.items()),
             "frames_filled": sum(not p.seen and first <= f < end for f, p in path.items()),

@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
+from volleyanalytics.ball import BallSettings, moving_balls
 from volleyanalytics.calibration import CourtCalibration
 from volleyanalytics.labeling import ACTION_LABELS
 from volleyanalytics.provenance import require_model_permission, require_video_permission
@@ -73,79 +74,6 @@ class EventRules:
             self.ball_margin < 0 or self.ball_window_sec < 0 or not 0 < self.ball_min_confidence < 1
         ):
             raise ValueError("Ball gating needs margin, window >= 0 and 0 < confidence < 1.")
-
-
-# A ball detected again within STATIC_PX of the same spot STATIC_SEC later is lying
-# still (a spare ball, a mark on the floor), not the ball in play.
-STATIC_PX = 6.0
-STATIC_SEC = 0.5
-# A ball in play is seen again nearby within a few frames; isolated hits are noise.
-TRACK_FRAMES = 3
-TRACK_PX = 150.0
-# A spot where a ball is detected for over FIXED_SEC in all is part of the picture (a
-# crest or logo), not a ball: the ball in play never stays put that long.
-FIXED_SEC = 60.0
-FIXED_CELL_PX = 2 * STATIC_PX
-
-
-def fixed_spots(balls: list[dict], min_confidence: float, fps: float) -> list[tuple[float, float]]:
-    """Centres of the spots where a ball is detected for over FIXED_SEC across `balls`.
-
-    Pass every saved detection of a recording. A crest the detector fires on only now
-    and then can slip past the stillness check in `moving_balls`, but not past this.
-    """
-    cells: dict[tuple[int, int], list[tuple[float, float]]] = {}
-    for ball in balls:
-        if ball["score"] >= min_confidence:
-            x, y = ball["centre"]
-            cell = (int(x // FIXED_CELL_PX), int(y // FIXED_CELL_PX))
-            cells.setdefault(cell, []).append((x, y))
-    return sorted(
-        (
-            round(sum(x for x, _ in points) / len(points), 1),
-            round(sum(y for _, y in points) / len(points), 1),
-        )
-        for points in cells.values()
-        if len(points) > FIXED_SEC * fps
-    )
-
-
-def moving_balls(
-    balls: list[dict],
-    min_confidence: float,
-    fps: float,
-    fixed: list[tuple[float, float]] | tuple = (),
-) -> dict[int, list]:
-    """Ball centres per frame, keeping only balls that move like the ball in play.
-
-    Balls within STATIC_PX of a `fixed` spot (see `fixed_spots`) are dropped first.
-    """
-    by_frame: dict[int, list[tuple[float, float]]] = {}
-    for ball in balls:
-        x, y = ball["centre"]
-        if ball["score"] >= min_confidence and not any(
-            (x - fx) ** 2 + (y - fy) ** 2 <= STATIC_PX**2 for fx, fy in fixed
-        ):
-            by_frame.setdefault(ball["frame_index"], []).append((x, y))
-
-    def seen_near(frames, point, radius) -> bool:
-        return any(
-            (x - point[0]) ** 2 + (y - point[1]) ** 2 <= radius**2
-            for frame in frames
-            for x, y in by_frame.get(frame, ())
-        )
-
-    later = max(1, round(STATIC_SEC * fps))
-    moving: dict[int, list] = {}
-    for frame, points in by_frame.items():
-        for point in points:
-            gaps = range(later - 2, later + 3)
-            if seen_near([frame + g for g in gaps] + [frame - g for g in gaps], point, STATIC_PX):
-                continue
-            nearby = [frame + g for g in range(-TRACK_FRAMES, TRACK_FRAMES + 1) if g]
-            if seen_near(nearby, point, TRACK_PX):
-                moving.setdefault(frame, []).append(point)
-    return moving
 
 
 def ball_reaches(event: dict, moving: dict[int, list], rules: EventRules, fps: float) -> bool:
@@ -247,7 +175,7 @@ def group_events(
     if rules.ball_margin is not None:
         if balls is None:
             raise ValueError("Ball gating needs the clip's ball detections.")
-        moving = moving_balls(balls, rules.ball_min_confidence, fps)
+        moving = moving_balls(balls, fps, BallSettings(min_confidence=rules.ball_min_confidence))
         events = [e for e in events if ball_reaches(e, moving, rules, fps)]
     if rules.serve_absorbs_sec:
         window = rules.serve_absorbs_sec * fps

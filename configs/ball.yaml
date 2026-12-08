@@ -1,0 +1,20 @@
+# Following the ball in play through saved ball detections (render-rally and
+# evaluate-ball-track). A setting left out keeps its default in BallSettings.
+
+# Detections scoring below this are ignored.
+min_confidence: 0.5
+# A ball seen again within still_px of the same spot still_sec later is lying still
+# (a spare ball, a mark on the floor), not the ball in play.
+still_px: 6.0
+still_sec: 0.5
+# The ball in play is seen again within near_px in the near_frames frames before or
+# after; a lone hit is noise.
+near_frames: 3
+near_px: 150.0
+# A spot where a ball is detected for over fixed_sec across the whole recording is part
+# of the picture (the crest on the wall in the first match), not a ball.
+fixed_sec: 60.0
+# While a track lives the ball moves at most step_px per frame; a track lives
+# fill_frames frames without a sighting, and its gaps are filled in a straight line.
+step_px: 120.0
+fill_frames: 8

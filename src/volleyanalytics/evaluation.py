@@ -9,12 +9,20 @@ height, which separates far-court players from near ones.
 
 import json
 import os
+from dataclasses import asdict
 from datetime import UTC, datetime
 from math import hypot
 from pathlib import Path
 
 import cv2
 
+from volleyanalytics.ball import (
+    BALL_MARGIN_SEC,
+    BallSettings,
+    fixed_spots,
+    moving_balls,
+    track_ball,
+)
 from volleyanalytics.calibration import CourtCalibration
 from volleyanalytics.provenance import require_model_permission
 
@@ -373,19 +381,21 @@ def load_ball_points(export_path: Path) -> tuple[dict, dict[int, tuple[float, fl
 
 
 def check_ball_track(
-    *, labels: Path, balls: Path, min_confidence: float = 0.5, distance: float = 15.0
+    *,
+    labels: Path,
+    balls: Path,
+    settings: BallSettings = BallSettings(),
+    distance: float = 15.0,
 ) -> dict:
     """The saved ball detections alone against the ball track, on clicked frames.
 
-    "detections" takes the best-scoring detection at or above `min_confidence` in each
-    frame; "track" is `showcase.track_ball` on the moving balls among them, once the
-    recording's fixed spots (`actions.fixed_spots`) are dropped, as `render-rally` draws
-    it; "track_unmasked" keeps the fixed spots. A frame's point is right within
-    `distance` px of the click. The longest miss is the longest run of labelled frames
-    with the ball seen but no right point.
+    "detections" takes the best-scoring detection at or above the settings' minimum
+    confidence in each frame; "track" is `ball.track_ball` on the moving balls among
+    them, once the recording's fixed spots (`ball.fixed_spots`) are dropped, as
+    `render-rally` draws it; "track_unmasked" keeps the fixed spots. A frame's point is
+    right within `distance` px of the click. The longest miss is the longest run of
+    labelled frames with the ball seen but no right point.
     """
-    from volleyanalytics.actions import fixed_spots, moving_balls
-    from volleyanalytics.showcase import BALL_MARGIN_SEC, FILL_FRAMES, STEP_PX, track_ball
 
     batch, points = load_ball_points(labels)
     if not points:
@@ -400,14 +410,14 @@ def check_ball_track(
     candidates = [b for clip in saved["clips"] for b in clip["balls"] if b["frame_index"] in near]
     best: dict[int, dict] = {}
     for ball in candidates:
-        if ball["score"] >= min_confidence and (
+        if ball["score"] >= settings.min_confidence and (
             ball["frame_index"] not in best or ball["score"] > best[ball["frame_index"]]["score"]
         ):
             best[ball["frame_index"]] = ball
-    spots = fixed_spots([b for clip in saved["clips"] for b in clip["balls"]], min_confidence, fps)
+    spots = fixed_spots([b for clip in saved["clips"] for b in clip["balls"]], fps, settings)
     methods = {"detections": {f: (*b["centre"], True) for f, b in best.items()}}
     for name, fixed in [("track", spots), ("track_unmasked", ())]:
-        tracked = track_ball(moving_balls(candidates, min_confidence, fps, fixed))
+        tracked = track_ball(moving_balls(candidates, fps, settings, fixed), settings)
         methods[name] = {f: (p.x, p.y, p.seen) for f, p in tracked.items()}
     seen = [f for f in frames if points[f] is not None]
     unseen = [f for f in frames if points[f] is None]
@@ -416,9 +426,8 @@ def check_ball_track(
         "labels": str(labels),
         "balls": str(balls),
         "recording_id": batch["recording_id"],
-        "min_confidence": min_confidence,
+        "settings": asdict(settings),
         "distance_px": distance,
-        "tracker": {"step_px": STEP_PX, "fill_frames": FILL_FRAMES},
         "fixed_spots": spots,
         "frames_labelled": len(frames),
         "frames_with_ball": len(seen),

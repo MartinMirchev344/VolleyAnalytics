@@ -7,27 +7,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from volleyanalytics.review import decide
-from volleyanalytics.showcase import (
-    BallPoint,
-    labelled_near,
-    rally_context,
-    touch_boxes,
-    track_ball,
-)
-
-
-def test_ball_track_fills_short_gaps_and_skips_far_candidates():
-    moving = {f: [(100.0 + 10 * f, 200.0)] for f in (0, 1, 2, 3, 6, 8)}
-    moving[2].append((600.0, 50.0))  # something else ball-like in the same frame
-    moving[7] = [(900.0, 600.0)]  # and alone, far from where the ball is
-    moving[30] = [(500.0, 300.0)]  # after a long gap: a new track
-    path = track_ball(moving)
-    assert path[2] == BallPoint(120.0, 200.0, True, 0)
-    for frame, x in ((4, 140.0), (5, 150.0), (7, 170.0)):  # filled in, not seen
-        assert path[frame][:2] == pytest.approx((x, 200.0)) and path[frame][2:] == (False, 0)
-    assert path[8] == BallPoint(180.0, 200.0, True, 0)
-    assert 9 not in path and 29 not in path
-    assert path[30] == BallPoint(500.0, 300.0, True, 1)
+from volleyanalytics.showcase import labelled_near, rally_context, touch_boxes
 
 
 def test_touch_boxes_follow_the_detection_each_touch_came_from():

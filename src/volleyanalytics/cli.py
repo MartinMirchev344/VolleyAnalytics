@@ -252,7 +252,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ball_check.add_argument("--labels", type=Path, required=True, help="Ball batch export")
     ball_check.add_argument("--balls", type=Path, required=True, help="Saved ball detections")
-    ball_check.add_argument("--min-confidence", type=float, default=0.5)
+    ball_check.add_argument(
+        "--ball-config", type=Path, default=Path("configs/ball.yaml"), help="Ball settings"
+    )
     ball_check.add_argument("--distance", type=float, default=15.0, help="Pixels")
     layout = commands.add_parser(
         "scoreboard-layout", help="Record where the scoreboard and its panels are"
@@ -331,7 +333,9 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument(
         "--detections", type=Path, nargs="+", required=True, help="Saved action detections"
     )
-    render.add_argument("--ball-min-confidence", type=float, default=0.5)
+    render.add_argument(
+        "--ball-config", type=Path, default=Path("configs/ball.yaml"), help="Ball settings"
+    )
     render.add_argument("--start-sec", type=float, help="Default: a few seconds before a touch")
     render.add_argument("--end-sec", type=float, help="Default: just after the score changed")
     render.add_argument(
@@ -631,6 +635,7 @@ def main(argv: list[str] | None = None) -> int:
             with session_scope() as session:
                 result = rallies(session, args.match_id)["agreement"]
         elif args.command == "render-rally":
+            from volleyanalytics.ball import BallSettings
             from volleyanalytics.db import session_scope
             from volleyanalytics.review import match_video
             from volleyanalytics.showcase import rally_context, render_rally
@@ -648,7 +653,7 @@ def main(argv: list[str] | None = None) -> int:
                 balls_path=args.balls,
                 detections_paths=args.detections,
                 output=args.output,
-                ball_min_confidence=args.ball_min_confidence,
+                ball_settings=BallSettings.load(args.ball_config),
                 start_sec=args.start_sec,
                 end_sec=args.end_sec,
                 tuned_on=args.tuned_on,
@@ -686,12 +691,13 @@ def main(argv: list[str] | None = None) -> int:
                 step=args.step,
             )
         elif args.command == "evaluate-ball-track":
+            from volleyanalytics.ball import BallSettings
             from volleyanalytics.evaluation import check_ball_track
 
             result = check_ball_track(
                 labels=args.labels,
                 balls=args.balls,
-                min_confidence=args.min_confidence,
+                settings=BallSettings.load(args.ball_config),
                 distance=args.distance,
             )
         elif args.command == "label-export":

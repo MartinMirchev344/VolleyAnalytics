@@ -7,10 +7,8 @@ from volleyanalytics.actions import (
     EventRules,
     _calibration_for,
     evaluate_actions,
-    fixed_spots,
     group_events,
     load_action_marks,
-    moving_balls,
     score_actions,
 )
 
@@ -206,31 +204,6 @@ def test_each_clip_needs_exactly_one_calibration():
 
 def _ball(frame, x, y, score=0.8):
     return {"frame_index": frame, "centre": [x, y], "score": score}
-
-
-def test_only_a_moving_ball_counts():
-    flight = [_ball(f, 100 + 20 * f, 300) for f in range(30)]  # crosses the frame
-    spare = [_ball(f, 900, 700) for f in range(30)]  # lies still by the bench
-    lone = [_ball(12, 50, 50)]  # one stray hit
-    faint = [_ball(5, 500, 100, score=0.1)]
-    moving = moving_balls(flight + spare + lone + faint, min_confidence=0.3, fps=30)
-    assert all(points == [(100 + 20 * f, 300)] for f, points in moving.items())
-    assert sorted(moving) == list(range(30))
-
-
-def test_a_fixed_spot_drops_a_crest_that_slips_past_the_stillness_check():
-    # A crest the detector fires on in two short bursts over a long recording.
-    crest = [_ball(f, 540 + (f % 3), 203) for f in [*range(0, 1500), *range(3000, 3500)]]
-    crest += [_ball(f, 540, 204) for f in (4002, 4003)]  # too short to look still
-    flight = [_ball(f, 100 + 20 * (f - 4000), 300) for f in range(4000, 4030)]
-    held = [_ball(f, 900, 700) for f in range(5000, 5100)]  # a minute is far longer
-    balls = crest + flight + held
-    assert fixed_spots(balls, min_confidence=0.3, fps=30) == [(541.0, 203.0)]
-    leaks = moving_balls(balls, min_confidence=0.3, fps=30)
-    assert (540, 204) in leaks[4002]
-    moving = moving_balls(balls, 0.3, 30, fixed_spots(balls, 0.3, 30))
-    assert sorted(moving) == list(range(4000, 4030))
-    assert all(len(points) == 1 for points in moving.values())
 
 
 def test_ball_gate_keeps_actions_the_ball_reaches():

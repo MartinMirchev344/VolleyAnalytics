@@ -30,8 +30,8 @@ from volleyanalytics.actions import (
     detect_actions,
     detect_clip_balls,
     group_events,
-    moving_balls,
 )
+from volleyanalytics.ball import BallSettings, moving_balls
 from volleyanalytics.touches import near_team, order_touches, other_team
 from volleyanalytics.video import inspect_video
 
@@ -320,7 +320,8 @@ def _near_half_balls(clips: list[dict], rules: EventRules | None, fps: float) ->
         )
         size = (calibration.source_width, calibration.source_height)
         least = rules.ball_min_confidence if rules else 0.3
-        for frame, points in moving_balls(clip["balls"], least, fps).items():
+        moving = moving_balls(clip["balls"], fps, BallSettings(min_confidence=least))
+        for frame, points in moving.items():
             for x, y in points:
                 position = calibration.court_position([x - 1, y - 1, x + 1, y], *size)
                 if (

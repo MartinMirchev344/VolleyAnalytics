@@ -329,6 +329,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Saved action detections (match-detect output) to zoom in on each touch's player",
     )
+    jerseys.add_argument(
+        "--summary",
+        action="store_true",
+        help="Print how the model's touches fared in the checks, and start no page",
+    )
     render = commands.add_parser(
         "render-rally",
         help="Render one rally with players, ball, touches and the point (for private viewing)",
@@ -648,9 +653,14 @@ def main(argv: list[str] | None = None) -> int:
             with session_scope() as session:
                 result = rallies(session, args.match_id)["agreement"]
         elif args.command == "jerseys":
-            from volleyanalytics.jerseys import serve_jerseys
+            from volleyanalytics.jerseys import checks, serve_jerseys
 
-            return serve_jerseys(args.match_id, args.port, args.detections)
+            if not args.summary:
+                return serve_jerseys(args.match_id, args.port, args.detections)
+            from volleyanalytics.db import session_scope
+
+            with session_scope() as session:
+                result = checks(session, args.match_id)
         elif args.command == "render-rally":
             from volleyanalytics.ball import BallSettings
             from volleyanalytics.db import session_scope

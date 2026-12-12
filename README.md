@@ -313,8 +313,16 @@ a set ticked "checked" in the list, including those left as they were. A rerun o
 `match-import --replace-match` refuses a match with corrected skills, grades, jersey
 numbers or checked touches.
 
+`--summary` prints how the model's touches fared in those checks, and starts no page:
+per skill and per set, the share that were real touches of the team and the share with
+the right skill, what the wrong skills should have been, how many of the team's serves
+the model found, and how many of the touches that decided a point it saw and graded
+right. Only the deciding touches are known in full (point review adds those the model
+missed), so they are where its misses are counted.
+
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics jerseys --match-id <match-uuid> --detections outputs/match/near-v1.json outputs/match/far-v1.json
+.\.venv\Scripts\python.exe -m volleyanalytics jerseys --match-id <match-uuid> --summary
 ```
 
 `render-rally` puts one rally on video with everything known about it. It tracks the
@@ -356,6 +364,9 @@ four kinds:
 | Scoreboard reading | 113 typed moments, 5-fold cross-validation | Held out in each fold | 105 of 113 exact (93%). Home digits 99%, guest digits 94% |
 | Point calls (how each point was won), as first stored | 128 reviewed points | Held out | 73 of 128 agree with the review (57%) |
 | Point calls from a fresh import with the current rules | 128 reviewed points | In-sample | 89 of 128 (70%): set 1 32/40, set 2 27/41, set 3 30/47 |
+| Touches the model saw, each checked on the `jerseys` page | All 219 of the followed team's model touches | In-sample | 176 were real touches of the team (80%), 170 with the right skill (78%). Serve 31 of 31, reception 49/51 (45 with the right skill), set 46/57 (44), attack 34/46, block 13/26, dig 3/8. Real touches by set: 83% and 79% in near sets 1 and 3, 77% in far set 2. Five of the rejected attacks and sets were serves seen twice, which the current rules take as the serve |
+| Serves the model found | The followed team's 53 serves | In-sample | 31 of 53: 12 of 15 and 16 of 22 in near sets 1 and 3, 3 of 16 in far set 2. The rest come from the scoreboard, without a time |
+| Touches that decided a point | The followed team's 66 deciding touches, missed ones added in point review | In-sample | The model saw 34 of 66 with the right skill and graded 21 of them right. Attack 21 of 48 (14 graded right), serve 8/11 (4), block 3/4 (3), reception 2/3 (0) |
 | Rally render on the RTX 5070, players at 960 px, including drawing and writing | Set 1 #10, 291 frames | Hardware | 17–25 frames per second; peak GPU memory 308 MB |
 
 ## Known limitations
@@ -366,11 +377,13 @@ four kinds:
 - **Far half.** The camera is behind one end line, so far players are small. Their
   attacks and blocks at the net look like near players jumping, so the box score leaves
   them out. In the set the followed team plays far, its attacks are never seen
-  (set 2: 27 of 41 point calls).
+  (set 2: 27 of 41 point calls) and the model finds 3 of its 16 serves.
 - **Missed touches.** The model's "defense" class found none of 10 held-out receptions,
   digs and freeballs. Receptions come mostly from naming touches by their place in the
   rally. Only 4 of 9 attacks were found, and the touch that ends a rally is often missed,
-  so it is inferred from the last touch seen.
+  so it is inferred from the last touch seen. Over the whole match the model saw 34 of
+  the 66 touches of the followed team that decided a point, and 21 of its 48 deciding
+  attacks.
 - **No player identity.** Track IDs are anonymous, switch after occlusion or re-entry,
   and are not jersey numbers. Per-player rows come only from numbers a person gives on
   the `jerseys` page. Suggestions there follow the serving order and the usual setter,

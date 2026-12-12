@@ -15,6 +15,7 @@ from volleyanalytics.jerseys import (
     add_touch,
     assign,
     check_set,
+    checks,
     clip,
     correct,
     player_boxes,
@@ -621,3 +622,74 @@ def test_touches_checked_on_the_page_count_as_reviewed(database):
         for wrong in ((3, True), ("1", True), (1, "yes")):
             with pytest.raises(ValueError):
                 check_set(session, match.id, *wrong)
+
+
+@pytest.mark.integration
+def test_checks_say_how_the_model_touches_fared(database):
+    with Session(database) as session, session.begin():
+        match = _match(session)
+        # Set 1: the model saw the serve, a reception that was a set, and the kill.
+        r1 = _rally_with(
+            session,
+            match,
+            1,
+            "away",
+            [
+                ("away", "serve", "in_play", 20.0, 0.9),
+                ("away", "reception", "ok", 22.0, 0.9),
+                ("away", "attack", "kill", 25.0, 0.9),
+            ],
+        )
+        # Set 2: the serve came from the scoreboard, the block was no touch, the attack
+        # error was missed (point review adds it) and a dig was added on the page.
+        r2 = _rally_with(
+            session,
+            match,
+            2,
+            "home",
+            [("away", "serve", "in_play", 41.0, None), ("away", "block", "touch", 45.0, 0.9)],
+        )
+        # Set 2: the model saw the attack but called it in play; it was an error.
+        r3 = _rally_with(session, match, 3, "home", [("away", "attack", "in_play", 65.0, 0.9)])
+        # Set 1: the importer inferred the kill (no time); the model did not see it.
+        _rally_with(session, match, 4, "away", [("away", "attack", "kill", None, None)])
+        r2.set_number = r3.set_number = 2
+        serve, block = _ours(session, r2)
+        serve.source, serve.video_sec, serve.confidence = "scoreboard", None, None
+        session.flush()
+        decide(session, match.id, r1.id, "kill")
+        decide(session, match.id, r2.id, "attack_error")
+        decide(session, match.id, r3.id, "attack_error")
+        correct(session, match.id, _ours(session, r1)[1].id, skill="set")
+        correct(session, match.id, block.id, rejected=True)
+        add_touch(session, match.id, r2.id, "dig", 47.0)
+
+        found = checks(session, match.id)
+
+    model = found["model_touches"]
+    assert list(model) == ["serve", "reception", "attack", "block", "all"]
+    assert model["reception"] == {
+        "seen": 1,
+        "rejected": 0,
+        "other_skill": 1,
+        "real_touch": 1.0,
+        "right_skill": 0.0,
+    }
+    assert (model["block"]["rejected"], model["block"]["real_touch"]) == (1, 0.0)
+    assert model["all"] == {
+        "seen": 5,
+        "rejected": 1,
+        "other_skill": 1,
+        "real_touch": 0.8,
+        "right_skill": 0.6,
+    }
+    by_set = found["model_touches_by_set"]
+    assert (by_set["1"]["seen"], by_set["2"]["seen"], by_set["2"]["rejected"]) == (3, 2, 1)
+    assert found["corrected_to"] == {"reception": {"set": 1}}
+    assert found["serves"] == {
+        "1": {"by_model": 1, "of": 1},
+        "2": {"by_model": 0, "of": 1},
+        "all": {"by_model": 1, "of": 2},
+    }
+    assert found["deciding_touches"]["attack"] == {"total": 4, "seen": 2, "graded_right": 1}
+    assert found["added"] == {"on_page": {"dig": 1}, "in_point_review": {"attack": 1}}

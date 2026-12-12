@@ -18,6 +18,8 @@ stand in for PostgreSQL tests.
 | | touches | Ordered contacts per rally: side, player (null = unattributed), skill, grade, video second, source, confidence, review status |
 | `0004_point_review` | matches | `followed_side` (home/away, null = both teams recorded): the one team a match follows |
 | | touches | `model_grade`: the model's own grade, kept when a review changed it |
+| `0005_touch_check` | touches | `model_skill`: the model's own skill, kept when a person corrected it |
+| `0006_checked_grade` | touches | `checked_grade`: a grade a person gave a touch that did not decide the point |
 
 Composite foreign keys guarantee that a touch's rally and player belong to the same match,
 and that the player's side matches the touch's side. Allowed grades per skill:
@@ -49,7 +51,8 @@ rallies and touches, so a correction changes every derived number consistently.
   slightly differently.
 - **Team totals** include unattributed touches.
 - **Points won per set** credits each rally to the winner's last ace/kill/block point,
-  else to a block if the loser was blocked, else to the loser's last error, else
+  else to a block if the loser was blocked, to a serve (an ace) if the loser's reception
+  failed, else to the loser's last error, else
   `unclassified`. A match imported with `--team` follows one team (`followed_side`):
   its other points are opponent errors in reviewed rallies and in sets where the model
   saw its attacks, and the opponent's other points stay `unclassified` (its own play).

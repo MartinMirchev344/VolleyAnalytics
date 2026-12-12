@@ -19,7 +19,9 @@ other team; or it is listed twice, as when a serve already known from the scoreb
 seen as an attack) is rejected: it stays stored, out of the box score. A touch of the
 wrong skill gets its skill, and the model's skill and grade are kept (`model_skill`,
 `model_grade`). A serve is never corrected to or from: the scoreboard says who served.
-A touch the model missed is added at the moment shown (a human touch with a time, in
+A touch that did not decide the point can be graded (a poor dig, a perfect reception):
+the grade is kept in `checked_grade` and the model's in `model_grade`. A touch the model
+missed is added at the moment shown (a human touch with a time, in
 time order); one added by mistake is removed. A reviewed rally keeps its reviewed call:
 the decision is applied again after a change.
 """
@@ -38,6 +40,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from volleyanalytics.boxscore import NEUTRAL
 from volleyanalytics.models import MatchRoster, Player, Rally, SetLineup, Touch, Video
 from volleyanalytics.review import (
+    LOSING,
+    SCORING,
     ReviewHandler,
     _followed,
     decide,
@@ -60,6 +64,15 @@ SERVER_CYCLE = 6  # serving turns go round six players
 MIN_SETTER_SETS = 2
 # Skills a touch the model saw can be corrected to (a serve comes from the scoreboard).
 SKILLS = ("reception", "dig", "set", "attack", "block", "freeball")
+# Grades a person gives a touch that did not decide the point; point review gives the rest.
+GRADES = {
+    "reception": ("perfect", "positive", "ok", "poor"),
+    "set": ("good", "poor"),
+    "dig": ("good", "poor"),
+    "freeball": ("good", "poor"),
+    "attack": ("in_play",),
+    "block": ("touch",),
+}
 
 
 def placeholder(number: int) -> str:
@@ -101,15 +114,27 @@ def correct(
     *,
     rejected: bool | None = None,
     skill: str | None = None,
+    grade: str | None = None,
 ) -> None:
-    """Reject a touch the model saw or bring it back, or give it its right skill (see the
-    module notes); one change at a time."""
+    """Reject a touch the model saw or bring it back, give it its right skill, or grade
+    it (see the module notes); one change at a time."""
     followed = _followed(session, match_id)
     touch = _our_touch(session, match_id, touch_id, followed)
-    if touch.source != "model":
+    added = touch.source == "human" and touch.video_sec is not None
+    if touch.source != "model" and not (grade is not None and added):
         raise ValueError("Only touches the model saw are corrected here; use point review.")
-    if (rejected is None) == (skill is None):
-        raise ValueError("Send either rejected or skill.")
+    if [rejected, skill, grade].count(None) != 2:
+        raise ValueError("Send one of rejected, skill or grade.")
+    if grade is not None:
+        allowed = list(GRADES.get(touch.skill, ()))
+        if touch.review_status == "rejected":
+            raise ValueError("Bring the touch back before grading it.")
+        if touch.grade in SCORING + LOSING:
+            raise ValueError("This touch decided the point: change that in point review.")
+        if not allowed:
+            raise ValueError(f"A {touch.skill}'s grade comes from the board or point review.")
+        if grade not in allowed:
+            raise ValueError(f"A {touch.skill} is graded one of {allowed}.")
     if rejected is not None and not isinstance(rejected, bool):
         raise ValueError("Rejected must be true or false.")
     if skill is not None:
@@ -125,16 +150,30 @@ def correct(
     rally = session.get(Rally, touch.rally_id)
     call = reviewed_call(session, rally, followed)
 
-    if rejected is not None:
+    if grade is not None:
+        own = NEUTRAL[touch.skill] if added or touch.model_skill else touch.model_grade
+        own = own or touch.grade  # what the touch has without a person's grade
+        if grade == own:
+            touch.checked_grade = None
+            if touch.model_grade == grade and touch.model_skill is None:
+                touch.model_grade = None
+        else:
+            if not added and touch.model_skill is None and touch.model_grade is None:
+                touch.model_grade = touch.grade
+            touch.checked_grade = grade
+        touch.grade = grade
+    elif rejected is not None:
+        touch.checked_grade = None  # not our touch: its grade goes too
         if rejected and touch.model_skill is not None:  # no decided grade stays on it
             touch.grade = NEUTRAL[touch.skill]
         elif rejected and touch.model_grade is not None:
             touch.grade, touch.model_grade = touch.model_grade, None  # the model's grade
         touch.review_status = "rejected" if rejected else "unreviewed"
     elif skill == touch.model_skill:  # back to what the model saw
-        touch.skill, touch.grade = skill, touch.model_grade
+        touch.skill, touch.grade, touch.checked_grade = skill, touch.model_grade, None
         touch.model_skill = touch.model_grade = None
     elif skill != touch.skill:
+        touch.checked_grade = None  # the grade was for the other skill
         if touch.model_skill is None:
             touch.model_skill, touch.model_grade = touch.skill, touch.model_grade or touch.grade
         touch.skill, touch.grade = skill, NEUTRAL[skill]
@@ -380,6 +419,8 @@ def touches(session: Session, match_id: UUID) -> dict:
             "skill": touch.skill,
             "model_skill": touch.model_skill,
             "grade": touch.grade,
+            "model_grade": touch.model_grade,
+            "checked_grade": touch.checked_grade,
             "source": touch.source,
             "video_sec": touch.video_sec,
             "rejected": touch.review_status == "rejected",
@@ -523,6 +564,7 @@ class JerseyHandler(ReviewHandler):
                         UUID(body["touch_id"]),
                         rejected=body.get("rejected"),
                         skill=body.get("skill"),
+                        grade=body.get("grade"),
                     )
                 else:
                     update_player(

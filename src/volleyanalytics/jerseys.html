@@ -49,7 +49,7 @@
                   background: var(--panel); font: inherit; cursor: pointer; color: inherit; }
   #check button.chosen { background: #e3ebfb; border-color: var(--accent); }
   #check button.model { box-shadow: inset 0 -2px 0 #aab2bd; }
-  #skills { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  #skills, #grades { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   #check [hidden] { display: none; }
   #add { color: var(--muted); }
   h2 { font-size: 15px; margin: 6px 0 0; }
@@ -81,6 +81,7 @@
       <div id="check">
         <button id="reject"></button>
         <div id="skills"></div>
+        <div id="grades"></div>
         <div id="add">Missed touch at this moment:
           <select id="add-skill"></select> <button id="add-button">Add</button></div>
       </div>
@@ -108,6 +109,13 @@ const SKILLS = {
   dig: "Dig", freeball: "Free ball", fault: "Fault",
 };
 const CHECK_SKILLS = ["reception", "dig", "set", "attack", "block", "freeball"];
+// Grades given here; a touch that decided the point is graded in point review.
+const GRADES = {
+  reception: ["perfect", "positive", "ok", "poor"], set: ["good", "poor"],
+  dig: ["good", "poor"], freeball: ["good", "poor"],
+};
+const GRADE_NAMES = {perfect: "Perfect", positive: "Positive", ok: "OK", poor: "Poor", good: "Good"};
+const DECIDING = ["ace", "kill", "point", "error", "blocked"];
 const SOURCES = {
   model: "seen by the model",
   scoreboard: "known from the scoreboard only: watch for the serve",
@@ -257,7 +265,8 @@ function show(i) {
   focus = null;
   error("");
   const when = t.video_sec !== null ? `at ${clock(t.video_sec)}, ` : "";
-  const said = t.model_skill ? ` - the model said ${SKILLS[t.model_skill] || t.model_skill}` : "";
+  const said = (t.model_skill ? ` - the model said ${SKILLS[t.model_skill] || t.model_skill}` : "")
+    + (t.checked_grade ? " - graded here" : "");
   $("touch").replaceChildren(
     `Set ${t.set}, rally ${t.rally} (${t.score.home}-${t.score.away}): `,
     el("b", {}, `${SKILLS[t.skill] || t.skill}, ${t.grade}`),
@@ -283,6 +292,7 @@ function renderCheck(t) {
     : t.rejected ? "Bring the touch back"
     : "No touch of ours: none, the other team's, or listed twice");
   reject.onclick = () => toggleRejected();
+  renderGrades(t);
   skills.hidden = !model;
   if (!model) return;
   if (t.rejected || t.skill === "serve") {
@@ -295,6 +305,22 @@ function renderCheck(t) {
     title: skill === original ? "What the model saw" : "",
     onclick: () => { if (skill !== t.skill) send("/api/touch", {touch_id: t.id, skill}, "stay"); },
   }, SKILLS[skill])));
+}
+
+function renderGrades(t) {
+  const grades = $("grades"), choices = GRADES[t.skill];
+  grades.hidden = !(t.source === "model" || added(t)) || t.rejected || !choices;
+  if (grades.hidden) return;
+  if (DECIDING.includes(t.grade)) {
+    grades.replaceChildren(`Graded ${t.grade}: the point was decided here (point review).`);
+    return;
+  }
+  const own = t.source === "model" && !t.model_skill ? t.model_grade || t.grade : null;
+  grades.replaceChildren("Grade: ", ...choices.map(grade => el("button", {
+    className: [grade === t.grade ? "chosen" : "", grade === own ? "model" : ""].join(" "),
+    title: grade === own ? "What the model said" : "",
+    onclick: () => { if (grade !== t.grade) send("/api/touch", {touch_id: t.id, grade}, "stay"); },
+  }, GRADE_NAMES[grade])));
 }
 
 function toggleRejected() {

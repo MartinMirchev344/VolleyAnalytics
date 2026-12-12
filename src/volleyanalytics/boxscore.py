@@ -571,7 +571,12 @@ def _replace_match_records(
     for table in (Rally, Touch):
         kept = (table.review_status != "unreviewed") | (table.source == "human")
         if table is Touch:  # a corrected skill or a jersey number is a person's work too
-            kept = kept | Touch.model_skill.is_not(None) | Touch.roster_id.is_not(None)
+            kept = (
+                kept
+                | Touch.model_skill.is_not(None)
+                | Touch.checked_grade.is_not(None)
+                | Touch.roster_id.is_not(None)
+            )
         found = session.scalar(
             select(func.count()).select_from(table).where(table.match_id == match_id, kept)
         )

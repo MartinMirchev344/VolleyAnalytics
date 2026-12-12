@@ -14,8 +14,9 @@ model said; no decision (`None`) restores it and marks the rally unreviewed.
 
 Touches a person checked on the jersey page stay checked: a rejected touch (no touch,
 the other team's, or listed twice) takes no part, a touch whose skill was corrected
-keeps its skill (and the model's grade in `model_grade`), and a touch a person added
-there (a human touch with a time) is kept like a model touch. A touch an earlier
+keeps its skill (and the model's grade in `model_grade`), a grade a person gave
+(`checked_grade`) is where a decision starts, and a touch a person added there (a human
+touch with a time) is kept like a model touch. A touch an earlier
 decision added (a human touch without a time) is reused when the same decision needs
 it again, so its jersey number stays. The model's call still reads what the model said,
 rejected touches and model skills included.
@@ -136,7 +137,9 @@ def decide(session: Session, match_id: UUID, rally_id: UUID, decision: str | Non
         if touch.source == "human" and touch.video_sec is None:
             added.append(touch)  # an earlier decision's: reused below if wanted again
             continue
-        if touch.model_skill is not None:  # the model's grade belongs to the model's skill
+        if touch.checked_grade is not None:  # a person's grade (model_grade keeps the model's)
+            touch.grade = touch.checked_grade
+        elif touch.model_skill is not None:  # the model's grade belongs to the model's skill
             touch.grade = NEUTRAL[touch.skill]
         elif touch.model_grade is not None:
             touch.grade, touch.model_grade = touch.model_grade, None
@@ -190,7 +193,7 @@ def decide(session: Session, match_id: UUID, rally_id: UUID, decision: str | Non
 
 
 def _regrade(touch: Touch, grade: str) -> None:
-    if touch.model_skill is None:  # else model_grade already holds the model's grade
+    if touch.model_skill is None and touch.checked_grade is None:  # else it is kept already
         touch.model_grade = touch.grade
     touch.grade, touch.review_status = grade, "corrected"
 

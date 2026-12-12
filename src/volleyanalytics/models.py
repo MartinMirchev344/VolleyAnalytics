@@ -49,6 +49,14 @@ SKILL_GRADE_CHECK = (
     " OR (skill = 'freeball' AND grade IN ('good', 'poor', 'error'))"
     " OR (skill = 'fault' AND grade = 'error')"
 )
+# A person's grade for a touch that did not decide the point (point review gives those).
+CHECKED_GRADE_CHECK = (
+    "checked_grade IS NULL"
+    " OR (skill = 'reception' AND checked_grade IN ('perfect', 'positive', 'ok', 'poor'))"
+    " OR (skill IN ('set', 'dig', 'freeball') AND checked_grade IN ('good', 'poor'))"
+    " OR (skill = 'attack' AND checked_grade = 'in_play')"
+    " OR (skill = 'block' AND checked_grade = 'touch')"
+)
 
 
 def _created_at() -> Mapped[datetime]:
@@ -241,6 +249,7 @@ class Touch(Base):
         CheckConstraint(SIDE_CHECK, name="valid_side"),
         CheckConstraint(SKILL_GRADE_CHECK, name="valid_skill_grade"),
         CheckConstraint(MODEL_SKILL_CHECK, name="valid_model_skill"),
+        CheckConstraint(CHECKED_GRADE_CHECK, name="valid_checked_grade"),
         CheckConstraint("video_sec IS NULL OR video_sec >= 0", name="nonnegative_video_sec"),
         CheckConstraint(SOURCE_CHECK, name="valid_source"),
         CheckConstraint(CONFIDENCE_CHECK, name="valid_confidence"),
@@ -270,6 +279,8 @@ class Touch(Base):
     model_grade: Mapped[str | None] = mapped_column(String(16))
     # A model's own skill, kept when a person corrected it (with its grade in model_grade).
     model_skill: Mapped[str | None] = mapped_column(String(16))
+    # A person's grade (a poor dig, a perfect reception); point decisions start from it.
+    checked_grade: Mapped[str | None] = mapped_column(String(16))
     video_sec: Mapped[float | None] = mapped_column(Float)
     source: Mapped[str] = mapped_column(String(16))
     confidence: Mapped[float | None] = mapped_column(Float)

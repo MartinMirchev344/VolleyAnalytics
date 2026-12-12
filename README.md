@@ -295,12 +295,16 @@ still), it was the other team, or it is listed twice (a serve already known from
 scoreboard, seen as an attack). A rejected touch stays stored for measuring the model and
 leaves the box score; X brings it back. The skill buttons correct a wrong skill; the
 model's skill and grade stay in `model_skill` and `model_grade`. A serve's skill never
-changes, since the scoreboard says who served. A touch the model missed is added at the
-moment the video shows, with its skill, in time order; X removes one added by mistake. A
-reviewed rally keeps its reviewed call, because the decision is applied again after each
-change, and a touch point review added keeps its jersey number. Point review counts the
-model's call as the model made it, with rejected touches and model skills. A rerun of
-`match-import --replace-match` refuses a match with corrected skills or jersey numbers.
+changes, since the scoreboard says who served. The grade buttons grade a touch that did
+not decide the point (a poor dig, a perfect reception); a decision in point review starts
+from that grade, and the model's stays in `model_grade`. A dig that does not keep the ball
+up is the other team's point and a poor dig, not an error. A touch the model missed is
+added at the moment the video shows, with its skill, in time order; X removes one added
+by mistake. A reviewed rally keeps its reviewed call, because the decision is applied
+again after each change, and a touch point review added keeps its jersey number. Point
+review counts the model's call as the model made it, with rejected touches and model
+skills. A rerun of `match-import --replace-match` refuses a match with corrected skills,
+grades or jersey numbers.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics jerseys --match-id <match-uuid> --detections outputs/match/near-v1.json outputs/match/far-v1.json

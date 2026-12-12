@@ -451,8 +451,8 @@ def test_corrections_reject_touches_and_fix_skills_keeping_the_reviewed_call(dat
             (serve, {"skill": "attack"}, "serve"),
             (early, {"skill": "serve"}, "serve"),
             (early, {"skill": "spike"}, "one of"),
-            (early, {}, "either"),
-            (early, {"rejected": True, "skill": "dig"}, "either"),
+            (early, {}, "one of rejected"),
+            (early, {"rejected": True, "skill": "dig"}, "one of rejected"),
             (early, {"rejected": "yes"}, "true or false"),
             (human, {"rejected": True}, "point review"),
             (wrong, {"skill": "dig"}, "back"),
@@ -511,3 +511,61 @@ def test_missed_touches_are_added_in_time_order_and_keep_the_reviewed_call(datab
                 add_touch(session, match.id, rally.id, *args)
         with pytest.raises(ValueError, match="added on this page"):
             remove_touch(session, match.id, set_touch.id)
+
+
+@pytest.mark.integration
+def test_grades_given_on_the_page_are_where_decisions_start(database):
+    with Session(database) as session, session.begin():
+        match = _match(session)
+        rally = _rally_with(
+            session,
+            match,
+            1,
+            "home",
+            [("away", "reception", "ok", 21.0, 0.8), ("away", "dig", "good", 25.0, 0.7)],
+        )
+        rally.serving_side = "home"
+        reception, dig = _ours(session, rally)
+        decide(session, match.id, rally.id, "their_play")
+
+        # A dig that did not keep the ball up: the other team's point, and a poor dig.
+        correct(session, match.id, dig.id, grade="poor")
+        assert (dig.grade, dig.checked_grade, dig.model_grade) == ("poor", "poor", "good")
+        assert rallies(session, match.id)["rallies"][0]["call"] == "their_play"
+
+        correct(session, match.id, reception.id, grade="perfect")
+        decide(session, match.id, rally.id, "reception_error")  # the decision wins
+        assert (reception.grade, reception.checked_grade) == ("error", "perfect")
+        with pytest.raises(ValueError, match="decided the point"):
+            correct(session, match.id, reception.id, grade="poor")
+        decide(session, match.id, rally.id, "their_play")  # and starts from the person's grade
+        assert [(t.grade, t.model_grade) for t in _ours(session, rally)] == [
+            ("perfect", "ok"),
+            ("poor", "good"),
+        ]
+        assert rallies(session, match.id)["rallies"][0]["model_call"] == "their_play"
+
+        correct(session, match.id, reception.id, grade="ok")  # the model's grade again
+        assert (reception.grade, reception.checked_grade, reception.model_grade) == (
+            "ok",
+            None,
+            None,
+        )
+        correct(session, match.id, dig.id, skill="freeball")  # the grade was a dig's
+        assert (dig.skill, dig.grade, dig.checked_grade) == ("freeball", "good", None)
+        correct(session, match.id, dig.id, grade="poor")
+        correct(session, match.id, dig.id, rejected=True)
+        assert dig.checked_grade is None
+
+        added = session.get(Touch, add_touch(session, match.id, rally.id, "set", 23.0))
+        correct(session, match.id, added.id, grade="poor")
+        assert (added.grade, added.checked_grade, added.model_grade) == ("poor", "poor", None)
+        for kwargs, message in (
+            ({"grade": "perfect"}, "graded one of"),
+            ({"grade": "poor", "skill": "dig"}, "one of rejected"),
+            ({"skill": "dig"}, "model saw"),
+        ):
+            with pytest.raises(ValueError, match=message):
+                correct(session, match.id, added.id, **kwargs)
+        listed = {t["id"]: t for t in touches(session, match.id)["touches"]}
+        assert listed[str(added.id)]["checked_grade"] == "poor"

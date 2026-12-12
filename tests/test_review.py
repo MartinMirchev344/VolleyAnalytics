@@ -150,7 +150,9 @@ def test_decisions_regrade_touches_and_can_be_undone(database):
         reviewed = match_report(session, match.id, reviewed_only=True)
         won = {e["side"]: e for e in reviewed["points_won"]}
         assert won["away"]["opponent_error"] == 1  # r1, by the followed-team rule
-        assert (won["home"]["opponent_error"], won["home"]["block"]) == (3, 1)
+        # r2 is their ace, r3 and r5 our errors, r4 their block.
+        home = won["home"]
+        assert (home["serve"], home["opponent_error"], home["block"]) == (1, 2, 1)
 
         # Deciding again starts from the model's grades; no decision undoes the review.
         decide(session, match.id, r5.id, "attack_error")

@@ -444,13 +444,15 @@ def test_with_one_team_followed_its_other_points_are_opponent_errors(database):
     # The match follows home; the model recorded only home's touches. r1: home kill.
     # r2: home wins, no home scoring touch -> away error. r3: away wins after a home
     # attack error -> home error. r4: away wins, no home error -> away's own play
-    # (unclassified). In set 2 the model saw no home attack (home was out of sight), so
-    # home's win there stays unclassified, unless a person reviewed the rally.
+    # (unclassified). r5: away wins on a failed home reception -> away's ace. In set 2
+    # the model saw no home attack (home was out of sight), so home's win there stays
+    # unclassified, unless a person reviewed the rally.
     rallies = [
         (1, "home", ("home", None, "attack", "kill"), "unreviewed"),
         (1, "home", ("home", None, "reception", "ok"), "unreviewed"),
         (1, "away", ("home", None, "attack", "error"), "unreviewed"),
         (1, "away", ("home", None, "attack", "in_play"), "unreviewed"),
+        (1, "away", ("home", None, "reception", "error"), "unreviewed"),
         (2, "home", ("home", None, "reception", "ok"), "unreviewed"),
         (2, "home", ("home", None, "reception", "ok"), "confirmed"),
     ]
@@ -468,6 +470,7 @@ def test_with_one_team_followed_its_other_points_are_opponent_errors(database):
     won = {(entry["set_number"], entry["side"]): entry for entry in report["points_won"]}
     assert (won[1, "home"]["attack"], won[1, "home"]["opponent_error"]) == (1, 1)
     assert (won[1, "away"]["opponent_error"], won[1, "away"]["unclassified"]) == (1, 1)
+    assert won[1, "away"]["serve"] == 1  # a reception error is the server's ace
     assert (won[2, "home"]["unclassified"], won[2, "home"]["opponent_error"]) == (1, 1)
     home = [e for e in both["points_won"] if e["side"] == "home"]
     assert sum(e["opponent_error"] for e in home) == 0

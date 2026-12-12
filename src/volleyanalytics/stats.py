@@ -5,7 +5,8 @@ Definitions (also printed with every report):
 - BP (break points): a player's points scored while their team was serving.
 - W-L: points minus touches graded 'error' or attack 'blocked' (each lost the rally).
 - Points won per set: each rally is credited to the winner's last ace/kill/block point,
-  else to a block if the loser's attack was blocked, else to the loser's last error.
+  else to a block if the loser's attack was blocked, to a serve (an ace) if the loser's
+  reception failed, else to the loser's last error.
   When the match follows one team (only its touches are recorded), its other points
   are the opponent's errors, in reviewed rallies and in sets where the model saw its
   attacks; the opponent's other points stay 'unclassified' (its own play, of a kind
@@ -110,7 +111,7 @@ scoring AS (
     ORDER BY rally_id, sequence DESC
 ),
 loser_error AS (
-    SELECT DISTINCT ON (rally_id) rally_id, grade
+    SELECT DISTINCT ON (rally_id) rally_id, skill, grade
     FROM t
     WHERE side <> winning_side AND grade IN ('error', 'blocked')
     ORDER BY rally_id, sequence DESC
@@ -128,6 +129,7 @@ SELECT r.set_number, r.winning_side AS side,
            WHEN s.skill = 'attack' THEN 'attack'
            WHEN s.skill = 'block' THEN 'block'
            WHEN e.grade = 'blocked' THEN 'block'
+           WHEN e.skill = 'reception' AND e.grade = 'error' THEN 'serve'
            WHEN e.grade = 'error' THEN 'opponent_error'
            WHEN r.winning_side = (SELECT side FROM followed)
                 AND (r.reviewed OR r.set_number IN (SELECT set_number FROM seen))

@@ -343,8 +343,8 @@ four kinds:
 | Actions, near half, as events within 0.5 s | Three 3-minute stretches, 44 marked touches | Held out | Precision 0.65, recall 0.55. Serve 9 of 10, set 9/9, attack 4/9, block 2/6, reception, dig and freeball 0/10 |
 | The same, with the later rules: blocks from 2 frames, touches named from the scoreboard | The same | In-sample | Precision 0.74, recall 0.66. Reception 4 of 6 |
 | Scoreboard reading | 113 typed moments, 5-fold cross-validation | Held out in each fold | 105 of 113 exact (93%). Home digits 99%, guest digits 94% |
-| Point calls (how each point was won), as first stored | 128 reviewed points | Held out | 70 of 128 agree with the review (55%) |
-| Point calls from a fresh import with the current rules | 128 reviewed points | In-sample | 85 of 128 (66%): set 1 31/40, set 2 26/41, set 3 28/47 |
+| Point calls (how each point was won), as first stored | 128 reviewed points | Held out | 71 of 128 agree with the review (55%) |
+| Point calls from a fresh import with the current rules | 128 reviewed points | In-sample | 86 of 128 (67%): set 1 31/40, set 2 27/41, set 3 28/47 |
 | Rally render on the RTX 5070, players at 960 px, including drawing and writing | Set 1 #10, 291 frames | Hardware | 17–25 frames per second; peak GPU memory 308 MB |
 
 ## Known limitations
@@ -355,7 +355,7 @@ four kinds:
 - **Far half.** The camera is behind one end line, so far players are small. Their
   attacks and blocks at the net look like near players jumping, so the box score leaves
   them out. In the set the followed team plays far, its attacks are never seen
-  (set 2: 26 of 41 point calls).
+  (set 2: 27 of 41 point calls).
 - **Missed touches.** The model's "defense" class found none of 10 held-out receptions,
   digs and freeballs. Receptions come mostly from naming touches by their place in the
   rally. Only 4 of 9 attacks were found, and the touch that ends a rally is often missed,

@@ -19,13 +19,16 @@ other team; or it is listed twice, as when a serve already known from the scoreb
 seen as an attack) is rejected: it stays stored, out of the box score. A touch of the
 wrong skill gets its skill, and the model's skill and grade are kept (`model_skill`,
 `model_grade`). A serve is never corrected to or from: the scoreboard says who served.
-A reviewed rally keeps its reviewed call: the decision is applied again after a change.
+A touch the model missed is added at the moment shown (a human touch with a time, in
+time order); one added by mistake is removed. A reviewed rally keeps its reviewed call:
+the decision is applied again after a change.
 """
 
 import json
 from collections import Counter
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
+from math import isfinite
 from pathlib import Path
 from uuid import UUID
 
@@ -136,6 +139,66 @@ def correct(
             touch.model_skill, touch.model_grade = touch.skill, touch.model_grade or touch.grade
         touch.skill, touch.grade = skill, NEUTRAL[skill]
     session.flush()
+    if call is not None:
+        decide(session, match_id, rally.id, call)
+
+
+def add_touch(
+    session: Session, match_id: UUID, rally_id: UUID, skill: str, video_sec: float
+) -> UUID:
+    """Add a ball contact of the followed team that the model missed, at `video_sec`."""
+    followed = _followed(session, match_id)
+    rally = session.get(Rally, rally_id)
+    if rally is None or rally.match_id != match_id:
+        raise ValueError(f"No rally {rally_id} in match {match_id}.")
+    if skill not in SKILLS:
+        raise ValueError(f"Skill must be one of {list(SKILLS)}; the scoreboard gives serves.")
+    if isinstance(video_sec, bool) or not isinstance(video_sec, int | float):
+        raise ValueError("The time must be a number of seconds.")
+    start, end = rally.start_sec or 0.0, rally.end_sec
+    if not isfinite(video_sec) or video_sec < start or (end is not None and video_sec > end):
+        raise ValueError("The time must fall inside the rally.")
+    call = reviewed_call(session, rally, followed)
+    touches = session.scalars(
+        select(Touch).where(Touch.rally_id == rally.id).order_by(Touch.sequence)
+    ).all()
+    # Before the first touch timed after it, else before the touches a decision added.
+    later = [t.sequence for t in touches if t.video_sec is not None and t.video_sec > video_sec]
+    added = [t.sequence for t in touches if t.source == "human" and t.video_sec is None]
+    position = (later or added or [max((t.sequence for t in touches), default=0) + 1])[0]
+    for touch in reversed(touches):  # one at a time, so no two share a sequence
+        if touch.sequence >= position:
+            touch.sequence += 1
+            session.flush()
+    touch = Touch(
+        match_id=match_id,
+        rally_id=rally.id,
+        sequence=position,
+        side=followed,
+        skill=skill,
+        grade=NEUTRAL[skill],
+        video_sec=float(video_sec),
+        source="human",
+        review_status="unreviewed",
+    )
+    session.add(touch)
+    session.flush()
+    if call is not None:
+        decide(session, match_id, rally.id, call)
+    return touch.id
+
+
+def remove_touch(session: Session, match_id: UUID, touch_id: UUID) -> None:
+    """Remove a touch added on this page (a human touch with a time)."""
+    followed = _followed(session, match_id)
+    touch = _our_touch(session, match_id, touch_id, followed)
+    if touch.source != "human" or touch.video_sec is None:
+        raise ValueError("Only touches added on this page can be removed; reject the others.")
+    rally = session.get(Rally, touch.rally_id)
+    call = reviewed_call(session, rally, followed)
+    session.delete(touch)
+    session.flush()
+    _drop_unused(session, match_id)
     if call is not None:
         decide(session, match_id, rally.id, call)
 
@@ -429,9 +492,10 @@ class JerseyHandler(ReviewHandler):
 
     def do_POST(self):  # noqa: N802
         # Only JSON, as in point review: another site cannot send it without a preflight.
-        if self.path not in ("/api/jersey", "/api/player", "/api/touch") or not self.headers.get(
-            "Content-Type", ""
-        ).startswith("application/json"):
+        paths = ("/api/jersey", "/api/player", "/api/touch", "/api/add", "/api/remove")
+        if self.path not in paths or not self.headers.get("Content-Type", "").startswith(
+            "application/json"
+        ):
             self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
             return
         try:
@@ -442,6 +506,16 @@ class JerseyHandler(ReviewHandler):
             with self.server.sessions.begin() as session:
                 if self.path == "/api/jersey":
                     assign(session, match_id, UUID(body["touch_id"]), body["jersey_number"])
+                elif self.path == "/api/add":
+                    add_touch(
+                        session,
+                        match_id,
+                        UUID(body["rally_id"]),
+                        body["skill"],
+                        body["video_sec"],
+                    )
+                elif self.path == "/api/remove":
+                    remove_touch(session, match_id, UUID(body["touch_id"]))
                 elif self.path == "/api/touch":
                     correct(
                         session,

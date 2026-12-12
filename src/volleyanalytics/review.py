@@ -13,9 +13,12 @@ model called the point right can be measured. Deciding again first restores what
 model said; no decision (`None`) restores it and marks the rally unreviewed.
 
 Touches a person checked on the jersey page stay checked: a rejected touch (no touch,
-the other team's, or listed twice) takes no part, and a touch whose skill was corrected
-keeps its skill (and the model's grade in `model_grade`). The model's call still reads
-what the model said, rejected touches and model skills included.
+the other team's, or listed twice) takes no part, a touch whose skill was corrected
+keeps its skill (and the model's grade in `model_grade`), and a touch a person added
+there (a human touch with a time) is kept like a model touch. A touch an earlier
+decision added (a human touch without a time) is reused when the same decision needs
+it again, so its jersey number stays. The model's call still reads what the model said,
+rejected touches and model skills included.
 """
 
 import json
@@ -126,12 +129,12 @@ def decide(session: Session, match_id: UUID, rally_id: UUID, decision: str | Non
     touches = session.scalars(
         select(Touch).where(Touch.rally_id == rally.id).order_by(Touch.sequence)
     ).all()
-    ours = []
+    ours, added = [], []
     for touch in touches:  # back to what the model said, as the touches were checked
         if touch.side != followed or touch.review_status == "rejected":
             continue
-        if touch.source == "human":
-            session.delete(touch)
+        if touch.source == "human" and touch.video_sec is None:
+            added.append(touch)  # an earlier decision's: reused below if wanted again
             continue
         if touch.model_skill is not None:  # the model's grade belongs to the model's skill
             touch.grade = NEUTRAL[touch.skill]
@@ -141,6 +144,8 @@ def decide(session: Session, match_id: UUID, rally_id: UUID, decision: str | Non
         ours.append(touch)
     session.flush()
     if decision is None:
+        for touch in added:
+            session.delete(touch)
         rally.review_status = "unreviewed"
         session.flush()
         return
@@ -154,7 +159,11 @@ def decide(session: Session, match_id: UUID, rally_id: UUID, decision: str | Non
         if touch is not keep and touch.grade in SCORING + LOSING:
             _regrade(touch, NEUTRAL[touch.skill])
     if wanted is not None:
-        if keep is None:
+        again = next((t for t in added if t.skill == wanted[0]), None)
+        if keep is None and again is not None:  # the same touch, keeping its player
+            added.remove(again)
+            again.grade, again.review_status = wanted[1], "confirmed"
+        elif keep is None:
             remaining = session.scalars(
                 select(Touch.sequence).where(Touch.rally_id == rally.id)
             ).all()
@@ -174,6 +183,8 @@ def decide(session: Session, match_id: UUID, rally_id: UUID, decision: str | Non
             keep.review_status = "confirmed"
         else:
             _regrade(keep, wanted[1])
+    for touch in added:
+        session.delete(touch)
     rally.review_status = "confirmed"
     session.flush()
 

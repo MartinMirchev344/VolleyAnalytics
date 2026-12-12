@@ -12,10 +12,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from volleyanalytics.jerseys import (
     JerseyServer,
+    add_touch,
     assign,
     clip,
     correct,
     player_boxes,
+    remove_touch,
     serving_turns,
     suggest,
     touches,
@@ -317,7 +319,7 @@ def test_jersey_page_serves_touches_boxes_and_numbers(database, tmp_path):
     with Session(database) as session, session.begin():
         match = _match(session)
         rally = _rally_with(session, match, 1, "away", [("away", "attack", "kill", 25.0, 0.9)])
-        match_id, touch_id = match.id, _ours(session, rally)[0].id
+        match_id, touch_id, rally_id = match.id, _ours(session, rally)[0].id, rally.id
     video = tmp_path / "match.mp4"
     video.write_bytes(bytes(range(256)) * 4)
     boxes = {str(touch_id): {"half": "near", "boxes": {"750": [1.0, 2.0, 3.0, 4.0]}}}
@@ -354,6 +356,11 @@ def test_jersey_page_serves_touches_boxes_and_numbers(database, tmp_path):
         assert listed["roster"] == [
             {"jersey_number": 10, "name": "Setter", "libero": False, "touches": 1}
         ]
+        listed = post("/api/add", {"rally_id": str(rally_id), "skill": "dig", "video_sec": 24})
+        dig = listed["touches"][0]
+        assert (dig["skill"], dig["source"], dig["video_sec"]) == ("dig", "human", 24.0)
+        listed = post("/api/remove", {"touch_id": dig["id"]})
+        assert [t["id"] for t in listed["touches"]] == [str(touch_id)]
         listed = post("/api/touch", {"touch_id": str(touch_id), "rejected": True})
         assert listed["touches"][0]["rejected"] and listed["checked"] == 0
         for wrong in ({**body, "jersey_number": 100}, {"touch_id": 5, "jersey_number": 1}, []):
@@ -452,3 +459,55 @@ def test_corrections_reject_touches_and_fix_skills_keeping_the_reviewed_call(dat
         ):
             with pytest.raises(ValueError, match=message):
                 correct(session, match.id, touch.id, **change)
+
+
+@pytest.mark.integration
+def test_missed_touches_are_added_in_time_order_and_keep_the_reviewed_call(database):
+    with Session(database) as session, session.begin():
+        match = _match(session)
+        rally = _rally_with(
+            session,
+            match,
+            1,
+            "away",
+            [("away", "set", "good", 24.0, 0.8), ("away", "attack", "in_play", 25.0, 0.9)],
+        )
+        decide(session, match.id, rally.id, "block")  # nobody saw the block: a touch is added
+        (block,) = [t for t in _ours(session, rally) if t.source == "human"]
+        assign(session, match.id, block.id, 5)
+
+        reception = add_touch(session, match.id, rally.id, "reception", 22.0)
+        dig = add_touch(session, match.id, rally.id, "dig", 24.5)
+        session.expire_all()
+        got = [
+            (t.sequence, t.skill, t.grade, t.source, t.video_sec, t.roster_id is not None)
+            for t in _ours(session, rally)
+        ]
+        assert got == [
+            (1, "reception", "ok", "human", 22.0, False),
+            (2, "set", "good", "model", 24.0, False),
+            (3, "dig", "good", "human", 24.5, False),
+            (4, "attack", "in_play", "model", 25.0, False),
+            (5, "block", "point", "human", None, True),  # the same touch, still #5
+        ]
+        assert _ours(session, rally)[4].id == block.id
+        assert rallies(session, match.id)["rallies"][0]["call"] == "block"
+
+        remove_touch(session, match.id, dig)
+        assert [t.skill for t in _ours(session, rally)] == ["reception", "set", "attack", "block"]
+        assert any(t.id == reception for t in _ours(session, rally))
+
+        # A decision keeps a touch added on the page, like one the model saw.
+        decide(session, match.id, rally.id, "their_error")
+        assert [t.skill for t in _ours(session, rally)] == ["reception", "set", "attack"]
+
+        set_touch = _ours(session, rally)[1]
+        for args, message in (
+            (("serve", 23.0), "scoreboard"),
+            (("dig", 5.0), "inside"),
+            (("dig", "23"), "number"),
+        ):
+            with pytest.raises(ValueError, match=message):
+                add_touch(session, match.id, rally.id, *args)
+        with pytest.raises(ValueError, match="added on this page"):
+            remove_touch(session, match.id, set_touch.id)

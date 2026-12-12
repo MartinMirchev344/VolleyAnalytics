@@ -50,7 +50,8 @@
   #check button.chosen { background: #e3ebfb; border-color: var(--accent); }
   #check button.model { box-shadow: inset 0 -2px 0 #aab2bd; }
   #skills { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-  #check[hidden] { display: none; }
+  #check [hidden] { display: none; }
+  #add { color: var(--muted); }
   h2 { font-size: 15px; margin: 6px 0 0; }
   #roster { border-collapse: collapse; }
   #roster td, #roster th { padding: 3px 8px; border-bottom: 1px solid var(--line); text-align: left; }
@@ -80,6 +81,8 @@
       <div id="check">
         <button id="reject"></button>
         <div id="skills"></div>
+        <div id="add">Missed touch at this moment:
+          <select id="add-skill"></select> <button id="add-button">Add</button></div>
       </div>
     </aside>
   </div>
@@ -258,7 +261,7 @@ function show(i) {
   $("touch").replaceChildren(
     `Set ${t.set}, rally ${t.rally} (${t.score.home}-${t.score.away}): `,
     el("b", {}, `${SKILLS[t.skill] || t.skill}, ${t.grade}`),
-    el("div", {className: "muted"}, when + (SOURCES[t.source] || t.source) + said));
+    el("div", {className: "muted"}, when + source(t) + said));
   $("hint").textContent = t.rejected
     ? "Rejected: no touch of ours. X brings it back; Enter goes on."
     : t.jersey !== null ? `#${t.jersey} given. Enter keeps it; Del takes it away.`
@@ -270,15 +273,18 @@ function show(i) {
   play();
 }
 
+function added(t) { return t.source === "human" && t.video_sec !== null; }
+function source(t) { return added(t) ? "added on this page" : SOURCES[t.source] || t.source; }
+
 function renderCheck(t) {
-  const check = $("check"), model = t.source === "model";
-  check.hidden = !model;
-  if (!model) return;
-  $("reject").replaceChildren(el("kbd", {}, "X"), " ", t.rejected
-    ? "Bring the touch back"
+  const model = t.source === "model", reject = $("reject"), skills = $("skills");
+  reject.hidden = !model && !added(t);
+  reject.replaceChildren(el("kbd", {}, "X"), " ", added(t) ? "Remove this added touch"
+    : t.rejected ? "Bring the touch back"
     : "No touch of ours: none, the other team's, or listed twice");
-  $("reject").onclick = () => toggleRejected();
-  const skills = $("skills");
+  reject.onclick = () => toggleRejected();
+  skills.hidden = !model;
+  if (!model) return;
   if (t.rejected || t.skill === "serve") {
     skills.replaceChildren(t.rejected ? "" : "A serve keeps its skill: the board says who served.");
     return;
@@ -293,8 +299,19 @@ function renderCheck(t) {
 
 function toggleRejected() {
   const t = current();
-  if (t.source !== "model") return;
-  send("/api/touch", {touch_id: t.id, rejected: !t.rejected}, t.rejected ? "stay" : "next");
+  if (added(t)) send("/api/remove", {touch_id: t.id}, "stay");
+  else if (t.source === "model") {
+    send("/api/touch", {touch_id: t.id, rejected: !t.rejected}, t.rejected ? "stay" : "next");
+  }
+}
+
+async function addTouch() {
+  const t = current(), at = Math.round(video.currentTime * 1000) / 1000;
+  const skill = $("add-skill").value;
+  await send("/api/add", {rally_id: t.rally_id, skill, video_sec: at}, "list");
+  const made = data.touches.findIndex(x => x.rally_id === t.rally_id && added(x)
+    && Math.abs(x.video_sec - at) < 0.002 && x.skill === skill);
+  if (made >= 0) show(made);
 }
 
 function play() {
@@ -376,6 +393,9 @@ async function load() {
   const first = data.touches.findIndex(t => t.jersey === null && !t.rejected);
   show(first < 0 ? 0 : first);
 }
+
+$("add-skill").replaceChildren(...CHECK_SKILLS.map(skill => el("option", {value: skill}, SKILLS[skill])));
+$("add-button").addEventListener("click", () => addTouch());
 
 video.addEventListener("loadedmetadata", () => {
   overlay.width = video.videoWidth;

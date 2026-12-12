@@ -9,6 +9,7 @@ from volleyanalytics.actions import (
     evaluate_actions,
     group_events,
     load_action_marks,
+    mark_serve_zone,
     score_actions,
 )
 
@@ -67,7 +68,7 @@ def test_marks_become_match_frames(tmp_path):
 def test_detections_group_into_events():
     detections = [
         _det(10, "set", 0.5),
-        _det(10, "set", 0.9),  # two boxes, one frame: counts once
+        {**_det(10, "set", 0.9), "bbox": [1, 2, 3, 4]},  # two boxes, one frame: counts once
         _det(11, "set"),
         _det(14, "set"),  # gap of 2 frames stays inside
         _det(40, "set"),  # one-frame flicker
@@ -79,6 +80,7 @@ def test_detections_group_into_events():
         ("set", 40, 40, 1),
     ]
     assert events[0]["peak_frame"] == 10 and events[0]["peak_score"] == 0.9
+    assert events[0]["peak_bbox"] == [1, 2, 3, 4]  # the strongest box
     events = group_events(detections, EventRules(max_gap=1, min_frames=2), fps=30)
     assert [(e["start_frame"], e["end_frame"]) for e in events] == [(10, 11)]
     # A block is brief: it may count from fewer frames than other actions.
@@ -219,3 +221,22 @@ def test_ball_gate_keeps_actions_the_ball_reaches():
     assert len(group_events(detections, EventRules(), fps=30)) == 2
     with pytest.raises(ValueError, match="ball detections"):
         group_events(detections, gated, fps=30)
+
+
+def test_spikes_and_sets_at_the_near_end_line_are_marked_as_serves(court_file, box_at):
+    court, path = court_file
+
+    def event(cls, across, depth):
+        return {"class": cls, "peak_bbox": box_at(court, across, depth)}
+
+    events = [
+        event("spike", 4.5, 1.0),  # a jump serve lands inside the court
+        event("set", 2.0, -0.8),  # a toss behind the end line
+        event("spike", 4.5, 8.0),  # an attack at the net
+        event("spike", -3.0, 1.0),  # beside the court, not behind it
+        event("block", 4.5, 1.0),  # only spikes and sets
+        {"class": "set", "peak_bbox": None},
+    ]
+    mark_serve_zone(events, path, {})
+    assert [e.get("serve_zone") for e in events] == [True, True, False, False, None, None]
+    mark_serve_zone(events[:1], None, {})  # no calibration: nothing changes

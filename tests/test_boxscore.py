@@ -244,12 +244,12 @@ def test_scoreboard_serves_fill_gaps_but_never_win_a_point():
         "other_changes": [],
     }
     rallies = match_rallies(reading, FPS)
-    near = [_det(3700, "defense"), _det(3800, "set"), _det(3900, "spike")]
+    near = [_det(3800, "defense"), _det(3850, "set"), _det(3900, "spike")]
     clip = {"start_frame": 0, "end_frame": 5000, "fps": FPS, "detections": near}
     # No serve is seen at all, so the near team cannot be found from serves ...
     with pytest.raises(ValueError, match="known server"):
         match_touches(rallies, {"near": [clip]}, EventRules())
-    clip["detections"].append(_det(3640, "serve"))  # ... a near "serve" in a home rally
+    clip["detections"].append(_det(3760, "serve"))  # ... a near "serve" in a home rally
     touches, found = match_touches(rallies, {"near": [clip]}, EventRules())
     assert found["by_set"] == {1: "home"}
     # Home served rally 2 and won it with no touch seen: a serve, but no ace.
@@ -357,3 +357,33 @@ def test_a_missed_ending_is_inferred_from_the_last_touch_seen():
     ]
     added = [t for t in touches if t["skill"] == "attack" and t["frame"] is None]
     assert {t["court_side"] for t in added if t["team"] == "guest"} == {"near"}
+
+
+def test_a_jump_serve_seen_as_a_spike_at_the_end_line_is_the_serve(court_file, box_at):
+    court, path = court_file
+    reading = {
+        "points": [
+            {"frame": 3000, "set": 1, "winner": "home", "score": [1, 0]},
+            {"frame": 3600, "set": 1, "winner": "guest", "score": [1, 1]},
+            {"frame": 4500, "set": 1, "winner": "guest", "score": [1, 2]},
+        ],
+        "other_changes": [],
+    }
+    rallies = match_rallies(reading, FPS)
+    detections = [  # guest serves rally 3: waiting with the ball, then a jump serve
+        {"frame_index": f, "class": "serve", "score": 0.8, "bbox": box_at(court, 4.5, -1.5)}
+        for f in (3760, 3761, 3762)
+    ] + [
+        {"frame_index": 4000, "class": "spike", "score": 0.85, "bbox": box_at(court, 4.5, 1.0)},
+        {"frame_index": 4200, "class": "spike", "score": 0.9, "bbox": box_at(court, 4.5, 8.0)},
+    ]
+    clip = {"start_frame": 0, "end_frame": 5000, "fps": FPS, "detections": detections}
+
+    def seen(touches):
+        return [(t["skill"], t["frame"], t["confidence"]) for t in touches if t["rally"] == 2]
+
+    touches, _ = match_touches(rallies, {"near": [clip]}, EventRules())
+    assert seen(touches) == [("serve", 3760, 0.8), ("attack", 4000, 0.85), ("attack", 4200, 0.9)]
+    clip["calibration"] = path  # placed on the court, the first spike is the serve
+    touches, _ = match_touches(rallies, {"near": [clip]}, EventRules())
+    assert seen(touches) == [("serve", 4000, 0.85), ("attack", 4200, 0.9)]

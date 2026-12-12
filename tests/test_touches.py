@@ -99,3 +99,37 @@ def test_a_false_touch_before_the_serve_does_not_remove_the_serve():
     events = [_event("set", 2050), _event("serve", 2100), _event("serve", 2400)]
     named = order_touches(events, rallies, BOTH_SETS, FPS)
     assert [(e["start_frame"], e["skill"]) for e in named] == [(2050, "set"), (2400, "serve")]
+
+
+def test_a_spike_or_set_at_the_end_line_is_the_serve_and_early_serves_are_dropped():
+    rallies = rallies_from_scoreboard(_report())
+
+    def at_end_line(cls, frame):
+        return {**_event(cls, frame), "serve_zone": True}
+
+    # Guest (near) serves in 2000-3000.
+    events = [
+        _event("serve", 2060),  # 2 s after the score change: the server is handed the ball
+        _event("serve", 2300),  # waiting with the ball
+        at_end_line("set", 2600),  # the toss, seen as a set
+        at_end_line("spike", 2620),  # the jump serve, seen as an attack
+        _event("block", 2800),
+        at_end_line("spike", 2900),  # after the next touch it is no serve
+    ]
+    named = order_touches(events, rallies, BOTH_SETS, FPS)
+    assert [(e["start_frame"], e["skill"]) for e in named] == [
+        (2620, "serve"),
+        (2800, "block"),
+        (2900, "attack"),
+    ]
+    # Home serves in 1000-2000: the rule is only for the serving team.
+    named = order_touches(
+        [at_end_line("set", 1300), _event("spike", 1380)], rallies, BOTH_SETS, FPS
+    )
+    assert [(e["start_frame"], e["skill"]) for e in named] == [
+        (1255, "reception"),
+        (1300, "set"),
+        (1380, "attack"),
+    ]
+    # Only an early serve: no serve is seen (the scoreboard gives one).
+    assert order_touches([_event("serve", 2060)], rallies, BOTH_SETS, FPS) == []

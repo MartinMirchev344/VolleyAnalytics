@@ -30,6 +30,7 @@ from volleyanalytics.actions import (
     detect_actions,
     detect_clip_balls,
     group_events,
+    mark_serve_zone,
 )
 from volleyanalytics.ball import BallSettings, moving_balls
 from volleyanalytics.touches import near_team, order_touches, other_team
@@ -233,14 +234,15 @@ def match_touches(
     if isinstance(rules, EventRules):
         rules = dict.fromkeys(sides, rules)
     fps = next(iter(sides.values()))[0]["fps"]
-    events = {
-        side: [
-            e
-            for clip in clips
-            for e in group_events(clip["detections"], rules[side], fps, clip.get("balls"))
-        ]
-        for side, clips in sides.items()
-    }
+    events: dict[str, list[dict]] = {}
+    loaded: dict = {}
+    for side, clips in sides.items():
+        events[side] = []
+        for clip in clips:
+            found = group_events(clip["detections"], rules[side], fps, clip.get("balls"))
+            if side == "near":  # far players are too small to place
+                mark_serve_zone(found, clip.get("calibration"), loaded)
+            events[side] += found
 
     def serves(side):
         return [e["start_frame"] for e in events.get(side, []) if e["class"] == "serve"]

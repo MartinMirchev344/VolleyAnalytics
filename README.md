@@ -99,7 +99,12 @@ opponent serves, near "serves" are dropped and the first touch is the reception
 (the models often take a forearm reception for a set; when the first set goes
 straight into an attack, the missed reception is added about 1.5 s before it).
 Later defensive touches are digs. In a rally the near team serves, only the last
-serve before the first touch is kept.
+serve before the first touch is kept. A spike or set whose player stands within 3.5 m of
+the near end line counts as that serve, placed by the clip's court calibration: a jump
+serve looks like an attack and a toss like a set. Checked jump serves stood 0.5-1.9 m
+inside the line and attacks 6.7 m or more. A serve seen in the first 5 s after the score
+changes is dropped, since the server is still being handed the ball (marked serves came
+9-28 s after the change).
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics clip-balls --labels data/labeling/actions-01/export.json --input <match.mp4> --permission-record <permission.json> --model-manifest data/models/<ball-model>/model.json --image-size 960 --device 0 --output outputs/eval/actions-01-balls.json
@@ -345,10 +350,10 @@ four kinds:
 | Ball track, batch 1 | Set 1 #10, 180 frames | Held out | Detections and track both find all 82 visible balls (median error 1.2 px). On 98 frames with no ball in play, raw detections give 81 points and the track 13 |
 | Ball track, batch 2 | Four rallies from all three sets, 240 frames | Held out | The track finds the ball in play in 208 of 218 frames (95.4%), raw detections in 202 (92.7%). Median error 1.3 px. Longest miss: 3 labelled frames for the track, 5 for raw detections (every 4th frame was labelled). 18 of 20 filled-in points are right |
 | Actions, near half, as events within 0.5 s | Three 3-minute stretches, 44 marked touches | Held out | Precision 0.65, recall 0.55. Serve 9 of 10, set 9/9, attack 4/9, block 2/6, reception, dig and freeball 0/10 |
-| The same, with the later rules: blocks from 2 frames, touches named from the scoreboard | The same | In-sample | Precision 0.74, recall 0.66. Reception 4 of 6 |
+| The same, with the later rules: blocks from 2 frames, touches named from the scoreboard, serves placed at the end line | The same | In-sample | Precision 0.78, recall 0.66. Serve 9 of 10 with no false serve, reception 4 of 6 |
 | Scoreboard reading | 113 typed moments, 5-fold cross-validation | Held out in each fold | 105 of 113 exact (93%). Home digits 99%, guest digits 94% |
 | Point calls (how each point was won), as first stored | 128 reviewed points | Held out | 73 of 128 agree with the review (57%) |
-| Point calls from a fresh import with the current rules | 128 reviewed points | In-sample | 88 of 128 (69%): set 1 31/40, set 2 27/41, set 3 30/47 |
+| Point calls from a fresh import with the current rules | 128 reviewed points | In-sample | 89 of 128 (70%): set 1 32/40, set 2 27/41, set 3 30/47 |
 | Rally render on the RTX 5070, players at 960 px, including drawing and writing | Set 1 #10, 291 frames | Hardware | 17–25 frames per second; peak GPU memory 308 MB |
 
 ## Known limitations

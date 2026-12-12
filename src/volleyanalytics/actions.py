@@ -19,13 +19,16 @@ from pathlib import Path
 import numpy as np
 
 from volleyanalytics.ball import BallSettings, moving_balls
-from volleyanalytics.calibration import CourtCalibration
+from volleyanalytics.calibration import COURT_WIDTH_M, CourtCalibration
 from volleyanalytics.labeling import ACTION_LABELS
 from volleyanalytics.provenance import require_model_permission, require_video_permission
 from volleyanalytics.touches import near_team, order_touches, rallies_from_scoreboard
 from volleyanalytics.video import inspect_video, open_video
 
 MODEL_CLASSES = ("serve", "set", "spike", "block", "defense")
+# A near spike or set seen this close to the end line is a serve (a jump serve lands
+# inside the court): checked jump serves stood 0.5-1.9 m in, attacks 6.7 m or more.
+SERVE_ZONE_M = 3.5
 SKILL_TO_CLASS = {
     "serve": "serve",
     "reception": "defense",
@@ -165,6 +168,7 @@ def group_events(
                             "end_frame": run[-1][0],
                             "peak_frame": peak[0],
                             "peak_score": peak[1],
+                            "peak_bbox": peak[2],
                             "frames": len(run),
                             "boxes": [(f, b) for f, _, b in run],
                         }
@@ -188,6 +192,22 @@ def group_events(
     for event in events:
         del event["boxes"]
     return sorted(events, key=lambda e: e["start_frame"])
+
+
+def mark_serve_zone(events: list[dict], calibration: str | None, loaded: dict) -> None:
+    """Mark near-half spikes and sets whose player stands within SERVE_ZONE_M of the near
+    end line, and within the court's width give or take a metre (`serve_zone`)."""
+    if not calibration:
+        return
+    court = loaded.setdefault(calibration, CourtCalibration.load(Path(calibration)))
+    size = (court.source_width, court.source_height)
+    for event in events:
+        if event["class"] not in ("spike", "set") or event.get("peak_bbox") is None:
+            continue
+        position = court.court_position(event["peak_bbox"], *size)
+        if position is not None:
+            across, depth = position
+            event["serve_zone"] = -1 <= across <= COURT_WIDTH_M + 1 and depth < SERVE_ZONE_M
 
 
 def _same_kind(event: dict, mark: dict) -> bool:
@@ -247,21 +267,26 @@ def score_actions(
     tolerance_sec: float,
     rallies: list[dict] | None = None,
     near: dict[int, str] | None = None,
+    side: str | None = None,
 ) -> dict:
     """Score saved detections (clips from `detect_actions`) against their marks.
 
     With `rallies` (from the scoreboard) and the `near` team of each set, touches are named by
-    their order in the rally and matched to marks by skill.
+    their order in the rally and matched to marks by skill; on the near `side`, spikes and
+    sets at the end line count as serves (`mark_serve_zone`).
     """
     if tolerance_sec < 0:
         raise ValueError("tolerance_sec must not be negative.")
     matched_classes, event_classes, mark_classes = [], [], []
     by_skill: dict[str, list[int]] = {s: [0, 0] for s in ACTION_LABELS}
     misses, false_events, confusions = [], [], {}
+    loaded: dict = {}
     for clip in clips:
         fps = clip["fps"]
         events = group_events(clip["detections"], rules, fps, clip.get("balls"))
         if rallies is not None:
+            if side == "near":
+                mark_serve_zone(events, clip.get("calibration"), loaded)
             events = order_touches(events, rallies, near, fps)
         marks = clip["marks"]
         pairs = match_events(events, marks, round(tolerance_sec * fps))
@@ -569,7 +594,12 @@ def evaluate_actions(
             for c in run["clips"]
         ],
         **score_actions(
-            run["clips"], rules, tolerance_sec, rallies, order["by_set"] if order else None
+            run["clips"],
+            rules,
+            tolerance_sec,
+            rallies,
+            order["by_set"] if order else None,
+            run.get("side"),
         ),
     }
     output.parent.mkdir(parents=True, exist_ok=True)

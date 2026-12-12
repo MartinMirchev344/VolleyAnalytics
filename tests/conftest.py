@@ -35,3 +35,38 @@ def database(monkeypatch):
         with admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         admin.dispose()
+
+
+@pytest.fixture
+def court_file(tmp_path):
+    """A calibration whose court fills the middle of a 1280x720 frame, and its file."""
+    from volleyanalytics.calibration import CourtCalibration
+
+    court = CourtCalibration(
+        [(0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8)],
+        None,
+        1280,
+        720,
+        0,
+        "a" * 64,
+        "test",
+        "2026-12-12T00:00:00+00:00",
+        mode="strict_court",
+    )
+    path = tmp_path / "court.json"
+    court.save(path)
+    return court, str(path)
+
+
+@pytest.fixture
+def box_at():
+    """A player box (1280x720 pixels) whose feet stand at a court position in metres."""
+    import numpy as np
+
+    def place(court, across_m, depth_m):
+        to_image = np.linalg.inv(court.court_transform(1280, 720))
+        x, y, w = to_image @ np.array([across_m, depth_m, 1.0])
+        x, y = x / w, y / w
+        return [float(x - 20), float(y - 150), float(x + 20), float(y)]
+
+    return place

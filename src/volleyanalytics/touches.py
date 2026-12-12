@@ -18,6 +18,9 @@ CLASS_TO_SKILL = {"serve": "serve", "set": "set", "spike": "attack", "block": "b
 RECEPTION_LEAD_SEC = 1.5
 # A set this soon after the first touch shows that first touch was the reception.
 RECEPTION_TO_SET_SEC = 2.5
+# A serve seen this soon after the score changed is the server being handed the ball:
+# marked serves come 9-28 s after the change.
+EARLY_SERVE_SEC = 5.0
 
 
 def rallies_from_scoreboard(report: dict) -> list[dict]:
@@ -106,8 +109,11 @@ def order_touches(
     touch or set is the reception, unless it is a set that goes straight into an
     attack, in which case the missed reception is added (`inferred`) before it.
     In a rally the near team serves: only the last serve before the next touch is
-    kept (players bounce the ball before serving). Other defensive touches are digs.
-    Events outside every rally window keep the skill of their class.
+    kept (players bounce the ball before serving), and a spike or set marked
+    `serve_zone` (seen at the team's end line) is a serve too: a jump serve looks like
+    an attack, a toss like a set. Other defensive touches are digs. A serve seen in the
+    first EARLY_SERVE_SEC of a rally window is dropped. Events outside every rally
+    window keep the skill of their class.
     """
     if any(team not in TEAMS for team in near.values()):
         raise ValueError(f"near teams must be one of {TEAMS}.")
@@ -122,7 +128,12 @@ def order_touches(
             by_rally.setdefault(id(rally), []).append(event)
     ordered = list(outside)
     for rally in rallies:
-        touches = by_rally.get(id(rally), [])
+        early = rally["start_frame"] + round(EARLY_SERVE_SEC * fps)
+        touches = [
+            e
+            for e in by_rally.get(id(rally), [])
+            if e["class"] != "serve" or e["start_frame"] >= early
+        ]
         if not touches:
             continue
         team = near[rally["set"]]
@@ -140,18 +151,33 @@ def order_touches(
     return sorted(ordered, key=lambda e: e["start_frame"])
 
 
+def _serving(event: dict) -> bool:
+    return event["class"] == "serve" or (
+        event["class"] in ("spike", "set") and bool(event.get("serve_zone"))
+    )
+
+
 def _last_serve(touches: list[dict]) -> list[dict]:
-    """Keep the last of the serves that come before any touch following the first serve."""
-    serves = [e for e in touches if e["class"] == "serve"]
+    """Keep the last of the serves that come before any touch following the first serve;
+    a spike or set at the end line before that touch is the serve's own motion."""
+    serves = [e for e in touches if _serving(e)]
     if not serves:
         return touches
     first = serves[0]["start_frame"]
     after = next(
-        (e["start_frame"] for e in touches if e["class"] != "serve" and e["start_frame"] > first),
+        (e["start_frame"] for e in touches if not _serving(e) and e["start_frame"] > first),
         None,
     )
     keep = [e for e in serves if after is None or e["start_frame"] < after][-1]
-    return [e for e in touches if e["class"] != "serve" or e is keep]
+    kept = []
+    for event in touches:
+        if event is keep:
+            kept.append({**event, "class": "serve"})
+        elif event["class"] != "serve" and not (
+            _serving(event) and (after is None or event["start_frame"] < after)
+        ):
+            kept.append(event)
+    return kept
 
 
 def _reception_first(touches: list[dict], lead: int, follow: int) -> list[dict]:

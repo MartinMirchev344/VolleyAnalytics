@@ -76,9 +76,11 @@ def _overlap(a: list[float], b: list[float]) -> float:
 def touch_boxes(touches: list[dict], saved: list[dict], fps: float) -> dict[int, dict]:
     """The boxes of each touch the model saw, by touch sequence.
 
-    A touch's detection is the one of its class at its frame whose score is the touch's
-    confidence (the event's peak). Around it the box follows the same player, and holds
-    where the player is not detected. `half` is the side the detections file covers.
+    A touch's detection is the one at its frame whose score is the touch's confidence (the
+    event's peak), preferring one of the touch's class: a touch named by its place in the
+    rally (a reception the model saw as a set) keeps the class the model saw. Around it the
+    box follows the same player through that class, and holds where the player is not
+    detected. `half` is the side the detections file covers.
     """
     indexes = []
     for file in saved:
@@ -94,14 +96,15 @@ def touch_boxes(touches: list[dict], saved: list[dict], fps: float) -> dict[int,
         skill = touch.get("model_skill") or touch["skill"]  # the class the model saw
         kind, peak = SKILL_TO_CLASS[skill], round(touch["video_sec"] * fps)
         matches = [
-            (abs(d["score"] - touch["confidence"]), number, d["bbox"])
+            (d["class"] != kind, abs(d["score"] - touch["confidence"]), number, d)
             for number, index in enumerate(indexes)
             for d in index.get(peak, ())
-            if d["class"] == kind and abs(d["score"] - touch["confidence"]) < 1e-3
+            if abs(d["score"] - touch["confidence"]) < 1e-3
         ]
         if not matches:
             continue
-        _, number, peak_box = min(matches)
+        *_, number, seen = min(matches, key=lambda m: m[:3])
+        kind, peak_box = seen["class"], seen["bbox"]
         boxes = {peak: peak_box}
         for direction, span in ((-1, BOX_BEFORE_SEC), (1, BOX_AFTER_SEC)):
             box = peak_box

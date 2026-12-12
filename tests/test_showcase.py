@@ -32,11 +32,14 @@ def test_touch_boxes_follow_the_detection_each_touch_came_from():
     }
     touches = [
         {"sequence": 1, "skill": "attack", "video_sec": 1.0, "confidence": 0.8812},
-        {"sequence": 2, "skill": "set", "video_sec": 1.0, "confidence": 0.8812},  # no set box
+        # Named a set by its place in the rally: it keeps the spike the model saw.
+        {"sequence": 2, "skill": "set", "video_sec": 1.0, "confidence": 0.8812},
+        {"sequence": 4, "skill": "set", "video_sec": 1.0, "confidence": 0.5},  # no such score
         {"sequence": 3, "skill": "attack", "video_sec": None, "confidence": None},  # inferred
     ]
     found = touch_boxes(touches, [saved], fps=30.0)
-    assert set(found) == {1} and found[1]["half"] == "near"
+    assert set(found) == {1, 2} and found[1]["half"] == "near"
+    assert found[2]["boxes"] == found[1]["boxes"]
     boxes = found[1]["boxes"]
     assert boxes[30] == near
     assert boxes[31] == [104, 98, 144, 198]  # the same player, not the box at the other end

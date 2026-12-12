@@ -30,12 +30,12 @@ def test_migration_roundtrip_and_persistence(monkeypatch):
             command.upgrade(config, "head")
             assert (
                 connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0006_checked_grade"
+                == "0007_touch_checked"
             )
             # The ORM models and the migrations must describe the same schema.
             assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
             command.downgrade(config, "0004_point_review")
-            assert {"model_skill", "checked_grade"}.isdisjoint(
+            assert {"model_skill", "checked_grade", "checked_at"}.isdisjoint(
                 {
                     row[0]
                     for row in connection.execute(
@@ -76,7 +76,7 @@ def test_migration_roundtrip_and_persistence(monkeypatch):
         with engine.connect() as connection:
             assert (
                 connection.scalar(text(f'SELECT version_num FROM "{schema}".alembic_version'))
-                == "0006_checked_grade"
+                == "0007_touch_checked"
             )
     finally:
         with engine.begin() as connection:

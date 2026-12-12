@@ -577,6 +577,7 @@ def _replace_match_records(
                 kept
                 | Touch.model_skill.is_not(None)
                 | Touch.checked_grade.is_not(None)
+                | Touch.checked_at.is_not(None)
                 | Touch.roster_id.is_not(None)
             )
         found = session.scalar(

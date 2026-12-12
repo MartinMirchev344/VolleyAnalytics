@@ -281,6 +281,8 @@ class Touch(Base):
     model_skill: Mapped[str | None] = mapped_column(String(16))
     # A person's grade (a poor dig, a perfect reception); point decisions start from it.
     checked_grade: Mapped[str | None] = mapped_column(String(16))
+    # When a person checked the touch on the jersey page; a checked touch counts as reviewed.
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     video_sec: Mapped[float | None] = mapped_column(Float)
     source: Mapped[str] = mapped_column(String(16))
     confidence: Mapped[float | None] = mapped_column(Float)

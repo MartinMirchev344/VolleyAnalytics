@@ -14,6 +14,7 @@ from volleyanalytics.jerseys import (
     JerseyServer,
     add_touch,
     assign,
+    check_set,
     clip,
     correct,
     player_boxes,
@@ -345,6 +346,9 @@ def test_jersey_page_serves_touches_boxes_and_numbers(database, tmp_path):
         part = urllib.request.Request(base + "/video", headers={"Range": "bytes=0-3"})
         with urllib.request.urlopen(part) as response:
             assert response.status == 206 and response.read() == bytes(range(4))
+        listed = post("/api/check", {"set": 1, "checked": True})
+        assert listed["sets"] == [{"set": 1, "checked": True}]
+        assert listed["touches"][0]["checked_by_person"]
 
         body = {"touch_id": str(touch_id), "jersey_number": 10}
         with pytest.raises(urllib.error.HTTPError) as refused:
@@ -569,3 +573,51 @@ def test_grades_given_on_the_page_are_where_decisions_start(database):
                 correct(session, match.id, added.id, **kwargs)
         listed = {t["id"]: t for t in touches(session, match.id)["touches"]}
         assert listed[str(added.id)]["checked_grade"] == "poor"
+
+
+@pytest.mark.integration
+def test_touches_checked_on_the_page_count_as_reviewed(database):
+    with Session(database) as session, session.begin():
+        match = _match(session)
+        first = _rally_with(
+            session,
+            match,
+            1,
+            "away",
+            [("away", "reception", "ok", 22.0, 0.9), ("away", "attack", "kill", 25.0, 0.9)],
+        )
+        second = _rally_with(session, match, 2, "home", [("away", "dig", "good", 45.0, 0.9)])
+        second.set_number = 2
+        session.flush()
+
+        def unreviewed():
+            return match_report(session, match.id)["records"]["unreviewed_touches"]
+
+        def sets():
+            return [(s["set"], s["checked"]) for s in touches(session, match.id)["sets"]]
+
+        assert unreviewed() == 3 and sets() == [(1, False), (2, False)]
+        check_set(session, match.id, 1, True)
+        assert unreviewed() == 1 and sets() == [(1, True), (2, False)]
+        assert [t["checked_by_person"] for t in touches(session, match.id)["touches"]] == [
+            True,
+            True,
+            False,
+        ]
+        # A change on the page is a check too.
+        assign(session, match.id, _ours(session, second)[0].id, 5)
+        assert unreviewed() == 0 and sets() == [(1, True), (2, True)]
+
+        # Only reviewed rallies count with reviewed_only; checked touches in them do.
+        first.review_status = "confirmed"
+        session.flush()
+        reviewed = match_report(session, match.id, reviewed_only=True)
+        assert reviewed["team_totals"]["away"]["attack"]["total"] == 1
+        check_set(session, match.id, 1, False)
+        reviewed = match_report(session, match.id, reviewed_only=True)
+        assert reviewed["team_totals"]["away"]["attack"]["total"] == 0
+        assert unreviewed() == 2 and sets() == [(1, False), (2, True)]
+
+        for wrong in ((3, True), ("1", True), (1, "yes")):
+            with pytest.raises(ValueError):
+                check_set(session, match.id, *wrong)

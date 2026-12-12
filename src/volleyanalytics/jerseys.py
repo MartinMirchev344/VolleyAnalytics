@@ -24,10 +24,15 @@ the grade is kept in `checked_grade` and the model's in `model_grade`. A touch t
 missed is added at the moment shown (a human touch with a time, in
 time order); one added by mistake is removed. A reviewed rally keeps its reviewed call:
 the decision is applied again after a change.
+
+A touch changed here, or in a set marked as checked, records when a person checked it
+(`checked_at`), and the box score counts it as reviewed. Taking a set's mark away clears
+the record from all its touches.
 """
 
 import json
 from collections import Counter
+from datetime import UTC, datetime
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from math import isfinite
@@ -103,6 +108,7 @@ def assign(session: Session, match_id: UUID, touch_id: UUID, number: int | None)
             session.add(entry)
             session.flush()
         touch.roster_id = entry.id
+    touch.checked_at = datetime.now(UTC)
     session.flush()
     _drop_unused(session, match_id)
 
@@ -177,6 +183,7 @@ def correct(
         if touch.model_skill is None:
             touch.model_skill, touch.model_grade = touch.skill, touch.model_grade or touch.grade
         touch.skill, touch.grade = skill, NEUTRAL[skill]
+    touch.checked_at = datetime.now(UTC)
     session.flush()
     if call is not None:
         decide(session, match_id, rally.id, call)
@@ -219,6 +226,7 @@ def add_touch(
         video_sec=float(video_sec),
         source="human",
         review_status="unreviewed",
+        checked_at=datetime.now(UTC),
     )
     session.add(touch)
     session.flush()
@@ -240,6 +248,27 @@ def remove_touch(session: Session, match_id: UUID, touch_id: UUID) -> None:
     _drop_unused(session, match_id)
     if call is not None:
         decide(session, match_id, rally.id, call)
+
+
+def check_set(session: Session, match_id: UUID, set_number: int, checked: bool) -> None:
+    """Record that a person checked every followed-team touch of a set, or clear it."""
+    followed = _followed(session, match_id)
+    if isinstance(set_number, bool) or not isinstance(set_number, int):
+        raise ValueError("The set must be a number.")
+    if not isinstance(checked, bool):
+        raise ValueError("Send checked as true or false.")
+    in_set = select(Rally.id).where(Rally.match_id == match_id, Rally.set_number == set_number)
+    found = session.scalars(
+        select(Touch).where(
+            Touch.match_id == match_id, Touch.side == followed, Touch.rally_id.in_(in_set)
+        )
+    ).all()
+    if not found:
+        raise ValueError(f"Set {set_number} has no touches of the followed team.")
+    now = datetime.now(UTC) if checked else None
+    for touch in found:
+        touch.checked_at = now
+    session.flush()
 
 
 def _our_touch(session: Session, match_id: UUID, touch_id: UUID, followed: str) -> Touch:
@@ -424,6 +453,7 @@ def touches(session: Session, match_id: UUID) -> dict:
             "source": touch.source,
             "video_sec": touch.video_sec,
             "rejected": touch.review_status == "rejected",
+            "checked_by_person": touch.checked_at is not None,
             "jersey": jersey,
         }
         entry["clip"] = clip(entry, rally)
@@ -450,6 +480,14 @@ def touches(session: Session, match_id: UUID) -> dict:
         "touches": found,
         "checked": len(live),
         "named": sum(counts.values()),
+        # A set is checked once every touch it keeps has been checked by a person.
+        "sets": [
+            {
+                "set": number,
+                "checked": all(t["checked_by_person"] for t in live if t["set"] == number),
+            }
+            for number in sorted({t["set"] for t in found})
+        ],
         "roster": [
             {
                 "jersey_number": number,
@@ -533,7 +571,14 @@ class JerseyHandler(ReviewHandler):
 
     def do_POST(self):  # noqa: N802
         # Only JSON, as in point review: another site cannot send it without a preflight.
-        paths = ("/api/jersey", "/api/player", "/api/touch", "/api/add", "/api/remove")
+        paths = (
+            "/api/jersey",
+            "/api/player",
+            "/api/touch",
+            "/api/add",
+            "/api/remove",
+            "/api/check",
+        )
         if self.path not in paths or not self.headers.get("Content-Type", "").startswith(
             "application/json"
         ):
@@ -557,6 +602,8 @@ class JerseyHandler(ReviewHandler):
                     )
                 elif self.path == "/api/remove":
                     remove_touch(session, match_id, UUID(body["touch_id"]))
+                elif self.path == "/api/check":
+                    check_set(session, match_id, body["set"], body["checked"])
                 elif self.path == "/api/touch":
                     correct(
                         session,

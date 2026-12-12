@@ -12,7 +12,8 @@ Definitions (also printed with every report):
   attacks; the opponent's other points stay 'unclassified' (its own play, of a kind
   not recorded). Otherwise 'unclassified' (e.g. a penalty).
 - Rejected records never count. By default unreviewed records count and the report says
-  how many there are; with reviewed_only, only confirmed/corrected records count.
+  how many there are; with reviewed_only, only confirmed/corrected records count. A touch
+  a person checked on the jersey page counts as reviewed.
 """
 
 from uuid import UUID
@@ -21,6 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 _REVIEWED = "('confirmed', 'corrected')"
+_TOUCH_REVIEWED = f"(t.review_status IN {_REVIEWED} OR t.checked_at IS NOT NULL)"
 
 _BASE = f"""
 WITH r AS (
@@ -33,12 +35,12 @@ WITH r AS (
 ),
 t AS (
     SELECT t.rally_id, t.sequence, t.side, t.roster_id, t.skill, t.grade, t.source,
-           t.review_status IN {_REVIEWED} AS reviewed,
+           {_TOUCH_REVIEWED} AS reviewed,
            r.set_number, r.serving_side, r.winning_side
     FROM touches AS t
     JOIN r ON r.id = t.rally_id
     WHERE t.review_status <> 'rejected'
-      AND (NOT :reviewed_only OR t.review_status IN {_REVIEWED})
+      AND (NOT :reviewed_only OR {_TOUCH_REVIEWED})
 )
 """
 

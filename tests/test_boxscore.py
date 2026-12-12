@@ -2,7 +2,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from volleyanalytics.actions import EventRules
@@ -222,6 +222,20 @@ def test_import_stores_rallies_and_touches_for_the_box_score(database):
         # A skill a person corrected counts as their work too (so does a jersey number).
         session.execute(update(Rally).values(review_status="unreviewed"))
         session.execute(update(Touch).where(Touch.skill == "attack").values(model_skill="block"))
+        session.commit()
+        with pytest.raises(ValueError, match="reviewed or hand-entered touches"):
+            import_box_score(
+                session,
+                records,
+                home_team="Away Club",
+                away_team="Home Club",
+                competition=None,
+                replace_match=UUID(stored["match_id"]),
+            )
+        session.rollback()
+        # So does a touch a person checked and left as it was.
+        session.execute(update(Touch).values(model_skill=None))
+        session.execute(update(Touch).where(Touch.skill == "attack").values(checked_at=func.now()))
         session.commit()
         with pytest.raises(ValueError, match="reviewed or hand-entered touches"):
             import_box_score(

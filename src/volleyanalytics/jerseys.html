@@ -10,7 +10,9 @@
   body { margin: 0; font: 14px/1.4 system-ui, sans-serif; color: var(--text); background: var(--bg);
          display: grid; grid-template-columns: 230px 1fr; height: 100vh; }
   #list { overflow-y: auto; border-right: 1px solid var(--line); background: var(--panel); }
-  #list .set { position: sticky; top: 0; background: #eef1f5; padding: 4px 10px; font-weight: 600; }
+  #list .set { position: sticky; top: 0; background: #eef1f5; padding: 4px 10px; font-weight: 600;
+               display: flex; justify-content: space-between; align-items: center; }
+  #list .set label { font-weight: 400; color: var(--muted); cursor: pointer; }
   #list button { display: flex; width: 100%; gap: 8px; align-items: center; padding: 4px 10px;
                  border: 0; border-bottom: 1px solid #f0f2f4; background: none; font: inherit;
                  text-align: left; cursor: pointer; color: inherit; }
@@ -215,7 +217,7 @@ function renderList() {
   list.replaceChildren();
   let set = null;
   data.touches.forEach((t, i) => {
-    if (t.set !== set) { set = t.set; list.append(el("div", {className: "set"}, `Set ${set}`)); }
+    if (t.set !== set) { set = t.set; list.append(setHeading(set)); }
     const number = t.jersey !== null
       ? el("span", {className: "number"}, `#${t.jersey}`)
       : el("span", {className: "number guess"}, t.suggestion !== null ? `#${t.suggestion}?` : "");
@@ -229,12 +231,23 @@ function renderList() {
   list.querySelector(".current")?.scrollIntoView({block: "nearest"});
 }
 
+function setHeading(number) {
+  const box = el("input", {type: "checkbox",
+                           checked: data.sets.some(s => s.set === number && s.checked)});
+  box.addEventListener("change", () => send("/api/check", {set: number, checked: box.checked}, "list"));
+  return el("div", {className: "set"}, `Set ${number}`,
+            el("label", {title: "Every touch of the set checked: the box score counts them as reviewed"},
+               box, " checked"));
+}
+
 function renderProgress() {
   const players = data.roster.length;
   const rejected = data.touches.length - data.checked;
+  const sets = data.sets.filter(s => s.checked).length;
   $("progress").textContent =
     `${data.named} of ${data.checked} touches have a number - ` +
-    `${players} player${players === 1 ? "" : "s"} - ${rejected} rejected`;
+    `${players} player${players === 1 ? "" : "s"} - ${rejected} rejected - ` +
+    `${sets} of ${data.sets.length} sets checked`;
 }
 
 function renderRoster() {

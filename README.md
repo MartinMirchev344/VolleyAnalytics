@@ -308,8 +308,10 @@ added at the moment the video shows, with its skill, in time order; X removes on
 by mistake. A reviewed rally keeps its reviewed call, because the decision is applied
 again after each change, and a touch point review added keeps its jersey number. Point
 review counts the model's call as the model made it, with rejected touches and model
-skills. A rerun of `match-import --replace-match` refuses a match with corrected skills,
-grades or jersey numbers.
+skills. A touch changed on the page counts as reviewed in `stats`; so does every touch of
+a set ticked "checked" in the list, including those left as they were. A rerun of
+`match-import --replace-match` refuses a match with corrected skills, grades, jersey
+numbers or checked touches.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics jerseys --match-id <match-uuid> --detections outputs/match/near-v1.json outputs/match/far-v1.json

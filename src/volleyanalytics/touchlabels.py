@@ -18,11 +18,15 @@ Rallies inside held-out evaluation stretches are left out, so those stretches st
 out. Faults are not ball contacts and get no box.
 """
 
+import hashlib
 import json
+import random
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
 import cv2
+import yaml
 
 from volleyanalytics.actions import SKILL_TO_CLASS
 from volleyanalytics.evaluation import iou
@@ -53,6 +57,12 @@ WHAT = (
 )
 
 
+MOMENT = (
+    "Find the moment of the touch below. On that one frame, box every player playing the "
+    "ball, both teams, by the frames project's rule (one keyframe per box)."
+)
+
+
 def frames_label_config() -> str:
     labels = "\n".join(
         f'    <Label value="{name}" background="{COLOURS[name]}"/>' for name in ACTIONS
@@ -73,7 +83,7 @@ def moments_label_config(fps: float) -> str:
         f'    <Label value="{name}" background="{COLOURS[name]}"/>' for name in ACTIONS
     )
     return f"""<View>
-  <Header value="Find the moment of the touch below, and box that player on that frame."/>
+  <Header value="{MOMENT}"/>
   <Text name="note" value="$note"/>
   <Labels name="label" toName="video">
 {labels}
@@ -395,4 +405,234 @@ def export_touch_labels(
         "classes": list(ACTIONS),
     }
     (output / "batch.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    return summary
+
+
+_XYWH = ("x", "y", "width", "height")
+
+
+def _result(task: dict) -> list[dict] | None:
+    """The latest finished annotation's regions, or None when the task was not labelled."""
+    done = [a for a in task.get("annotations", []) if not a.get("was_cancelled")]
+    return done[-1]["result"] if done else None
+
+
+def yolo_line(label: str, x: float, y: float, width: float, height: float) -> str:
+    """A YOLO label line from a Label Studio box in percent of the image."""
+    if label not in ACTIONS:
+        raise ValueError(f"Unknown action {label!r}; use one of {list(ACTIONS)}.")
+    left, top = max(x, 0.0), max(y, 0.0)
+    right, bottom = min(x + width, 100.0), min(y + height, 100.0)
+    if right <= left or bottom <= top:
+        raise ValueError("Box has no area inside the image.")
+    centre_x, centre_y = (left + right) / 200, (top + bottom) / 200
+    return (
+        f"{ACTIONS.index(label)} {centre_x:.6f} {centre_y:.6f} "
+        f"{(right - left) / 100:.6f} {(bottom - top) / 100:.6f}"
+    )
+
+
+def labelled_frames(frames_export: list[dict]) -> tuple[list[dict], int]:
+    """Labelled frames from the frames project (an empty frame is a frame with no action)."""
+    found, unlabelled = [], 0
+    for task in frames_export:
+        result = _result(task)
+        if result is None:
+            unlabelled += 1
+            continue
+        data = task["data"]
+        lines = [
+            yolo_line(r["value"]["rectanglelabels"][0], *(r["value"][k] for k in _XYWH))
+            for r in result
+            if r.get("type") == "rectanglelabels"
+        ]
+        name = data["image"].split("/")[-1]
+        found.append(
+            {
+                "frame": data["frame_index"],
+                "set": data["set"],
+                "rally": data["rally"],
+                "image": name,
+                "lines": lines,
+            }
+        )
+    return found, unlabelled
+
+
+def labelled_moments(moments_export: list[dict]) -> tuple[list[dict], int]:
+    """Labelled frames from the moments project: each box keyframe gives a match frame
+    (clip frame n, counted from 1, is match frame start_frame + n - 1)."""
+    found, unlabelled = [], 0
+    for task in moments_export:
+        result = _result(task)
+        if result is None:
+            unlabelled += 1
+            continue
+        data = task["data"]
+        labels = {r["id"]: r["value"]["labels"] for r in result if r.get("type") == "labels"}
+        by_frame: dict[int, list[str]] = {}
+        for region in result:
+            if region.get("type") != "videorectangle":
+                continue
+            names = region["value"].get("labels") or labels.get(region.get("id"))
+            if not names:
+                raise ValueError(f"A box in task {task.get('id')} has no action.")
+            for key in region["value"]["sequence"]:
+                if key.get("enabled", True):
+                    frame = data["start_frame"] + key["frame"] - 1
+                    line = yolo_line(names[0], *(key[k] for k in _XYWH))
+                    by_frame.setdefault(frame, []).append(line)
+        if not by_frame:
+            unlabelled += 1  # opened but nothing boxed: the touch was not found
+        for frame, lines in sorted(by_frame.items()):
+            found.append(
+                {"frame": frame, "set": data["set"], "rally": data["rally"], "lines": lines}
+            )
+    return found, unlabelled
+
+
+def _export(folder: Path) -> list[dict]:
+    path = folder / "export.json"
+    if not path.is_file():
+        raise ValueError(f"Export the {folder.name} project as JSON to {path}.")
+    tasks = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(tasks, list):
+        raise ValueError(f"{path} must be a Label Studio JSON export (a list of tasks).")
+    return tasks
+
+
+def in_valid(set_number: int, rally: int, share: float) -> bool:
+    """Whether a rally goes to validation; frames of one rally never straddle the split."""
+    digest = hashlib.sha256(f"{set_number}-{rally}".encode()).hexdigest()
+    return int(digest, 16) % 1000 < round(share * 1000)
+
+
+def build_dataset(
+    *,
+    batch: Path,
+    video: Path,
+    permission: Path,
+    output: Path,
+    base: Path | None = None,
+    base_sample: int = 3000,
+    repeat: int = 5,
+    valid_share: float = 0.2,
+    seed: int = 1,
+) -> dict:
+    """A YOLO dataset from a labelled touch batch (its frames/ and moments/ export.json).
+
+    Match frames are split by rally, train frames repeated `repeat` times so that they are
+    not swamped by `base_sample` images drawn from a public dataset's train split (the base
+    must use the same classes). Validation holds match frames only: that is the footage
+    the model is for.
+    """
+    if output.exists():
+        raise ValueError("Use a new dataset folder; datasets are never overwritten.")
+    if repeat < 1 or base_sample < 0 or not 0 < valid_share < 1:
+        raise ValueError("repeat must be positive, base_sample nonnegative, valid_share in (0, 1).")
+    record = load_json(batch / "batch.json")
+    source = require_video_permission(video, permission)
+    if record["video_sha256"] != source["sha256"]:
+        raise ValueError("The batch was made from a different video.")
+    frames, frames_left = labelled_frames(_export(batch / "frames"))
+    moments, moments_left = labelled_moments(_export(batch / "moments"))
+    if not frames and not moments:
+        raise ValueError("No labelled frames in the batch.")
+    base_names: list[str] = []
+    if base is not None:
+        names = yaml.safe_load((base / "data.yaml").read_text(encoding="utf-8"))["names"]
+        names = list(names.values()) if isinstance(names, dict) else list(names)
+        if names != list(ACTIONS):
+            raise ValueError(f"Base dataset classes {names} differ from {list(ACTIONS)}.")
+        pool = sorted(p.name for p in (base / "train" / "images").iterdir())
+        base_names = random.Random(seed).sample(pool, min(base_sample, len(pool)))
+
+    for split in ("train", "valid"):
+        (output / split / "images").mkdir(parents=True)
+        (output / split / "labels").mkdir(parents=True)
+
+    def put(split: str, stem: str, image: Path | None, lines: list[str], pixels=None) -> None:
+        target = output / split / "images" / f"{stem}.jpg"
+        if image is not None:
+            shutil.copyfile(image, target)
+        else:
+            cv2.imwrite(str(target), pixels, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        text = "\n".join(lines) + ("\n" if lines else "")
+        (output / split / "labels" / f"{stem}.txt").write_text(text, encoding="utf-8")
+
+    counts = {"train": 0, "valid": 0}
+
+    def add(item: dict, image: Path | None, pixels=None) -> None:
+        split = "valid" if in_valid(item["set"], item["rally"], valid_share) else "train"
+        stem = f"{source['recording_id']}_f{item['frame']:07d}"
+        for copy in range(1 if split == "valid" else repeat):
+            put(split, f"{stem}_{copy}", image, item["lines"], pixels)
+        counts[split] += 1
+
+    for item in frames:
+        add(item, batch / "frames" / "images" / item["image"])
+    wanted = {m["frame"]: m for m in moments if m["frame"] not in {f["frame"] for f in frames}}
+    if wanted:
+        capture = open_video(video)
+        try:
+            for index in range(max(wanted) + 1):
+                if not capture.grab():
+                    raise ValueError(f"Video ended early at frame {index}.")
+                if index in wanted:
+                    ok, pixels = capture.retrieve()
+                    if not ok:
+                        raise ValueError(f"Could not decode frame {index}.")
+                    add(wanted[index], None, pixels)
+        finally:
+            capture.release()
+    for name in base_names:
+        label = base / "train" / "labels" / f"{Path(name).stem}.txt"
+        lines = label.read_text(encoding="utf-8").split("\n") if label.is_file() else []
+        put(
+            "train",
+            f"public_{Path(name).stem}",
+            base / "train" / "images" / name,
+            [line for line in lines if line.strip()],
+        )
+
+    licence = "private match footage (development and evaluation only)"
+    if base is not None:
+        base_yaml = yaml.safe_load((base / "data.yaml").read_text(encoding="utf-8"))
+        licence += f", and {base_yaml.get('roboflow', {}).get('license')}"
+    (output / "data.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "train": "../train/images",
+                "val": "../valid/images",
+                "nc": len(ACTIONS),
+                "names": list(ACTIONS),
+                "license": licence,
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    summary = {
+        "created_at": datetime.now(UTC).isoformat(),
+        "batch": str(batch),
+        "recording_id": source["recording_id"],
+        "video_sha256": source["sha256"],
+        "match_frames": counts,
+        "from_frames_project": len(frames),
+        "from_moments_project": len(wanted),
+        "unlabelled_tasks": {"frames": frames_left, "moments": moments_left},
+        "boxes": {
+            label: sum(
+                line.split()[0] == str(n) for item in [*frames, *moments] for line in item["lines"]
+            )
+            for n, label in enumerate(ACTIONS)
+        },
+        "train_repeat": repeat,
+        "valid_share": valid_share,
+        "base": str(base) if base else None,
+        "base_images": len(base_names),
+        "seed": seed,
+        "license": licence,
+    }
+    (output / "dataset.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return summary

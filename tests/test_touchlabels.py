@@ -2,17 +2,22 @@ import json
 import xml.etree.ElementTree as ET
 
 import cv2
+import numpy as np
 import pytest
 
 from volleyanalytics.touchlabels import (
+    build_dataset,
     frame_boxes,
     frames_label_config,
     held_out_spans,
+    in_valid,
     moments_label_config,
     plan_batch,
     write_batch,
+    yolo_line,
 )
 from volleyanalytics.training import ACTIONS
+from volleyanalytics.video import file_sha256
 
 A, B, C = [10.0, 10.0, 50.0, 90.0], [100.0, 20.0, 140.0, 100.0], [200.0, 30.0, 230.0, 90.0]
 
@@ -226,3 +231,129 @@ def test_batch_writes_exact_frames_and_overlapping_clips(tmp_path, permitted_vid
             moments=[],
             model_version="test",
         )
+
+
+def test_yolo_lines_come_from_percent_boxes_clipped_to_the_image():
+    assert yolo_line("spike", 10, 20, 30, 40) == "4 0.250000 0.400000 0.300000 0.400000"
+    assert yolo_line("block", -5, 0, 10, 10) == "0 0.025000 0.050000 0.050000 0.100000"
+    with pytest.raises(ValueError, match="Unknown action"):
+        yolo_line("dig", 1, 1, 1, 1)
+    with pytest.raises(ValueError, match="no area"):
+        yolo_line("set", 100, 1, 5, 5)
+
+
+def _labelled_batch(tmp_path, video):
+    batch = tmp_path / "touches-01"
+    (batch / "frames" / "images").mkdir(parents=True)
+    (batch / "moments").mkdir()
+    (batch / "batch.json").write_text(json.dumps({"video_sha256": file_sha256(video)}))
+    capture = cv2.VideoCapture(str(video))
+    for index in range(8):
+        ok, image = capture.read()
+        if index in (5, 7):
+            cv2.imwrite(str(batch / "frames" / "images" / f"match_f{index:07d}.jpg"), image)
+    capture.release()
+
+    def task(data, result=None, cancelled=False):
+        annotations = [] if result is None else [{"was_cancelled": cancelled, "result": result}]
+        return {"id": 1, "data": data, "annotations": annotations}
+
+    box = {"x": 10, "y": 20, "width": 30, "height": 40}
+    frames = [
+        task(
+            {
+                "image": "/data/local-files/?d=touches-01/frames/images/match_f0000005.jpg",
+                "frame_index": 5,
+                "set": 1,
+                "rally": 1,
+            },
+            [{"type": "rectanglelabels", "value": {**box, "rectanglelabels": ["set"]}}],
+        ),
+        task({"image": "x/match_f0000007.jpg", "frame_index": 7, "set": 1, "rally": 2}, []),
+        task({"image": "x/match_f0000009.jpg", "frame_index": 9, "set": 1, "rally": 3}),
+    ]
+    sequence = [{"frame": 3, "enabled": True, **box, "time": 0.2}]
+    moments = [
+        task(
+            {"start_frame": 10, "set": 1, "rally": 3},
+            [
+                {
+                    "id": "a",
+                    "type": "videorectangle",
+                    "value": {"sequence": sequence, "labels": ["spike"]},
+                },
+                {"id": "b", "type": "videorectangle", "value": {"sequence": sequence}},
+                {"id": "b", "type": "labels", "value": {"labels": ["block"]}},
+            ],
+        ),
+        task({"start_frame": 20, "set": 1, "rally": 4}, []),  # the touch was not found
+    ]
+    (batch / "frames" / "export.json").write_text(json.dumps(frames))
+    (batch / "moments" / "export.json").write_text(json.dumps(moments))
+    return batch
+
+
+def _base(tmp_path):
+    base = tmp_path / "public"
+    for folder in ("images", "labels"):
+        (base / "train" / folder).mkdir(parents=True)
+    cv2.imwrite(str(base / "train" / "images" / "a.jpg"), np.zeros((8, 8, 3), np.uint8))
+    (base / "train" / "labels" / "a.txt").write_text("4 0.5 0.5 0.1 0.2\n")
+    (base / "data.yaml").write_text(
+        "names: [block, defense, serve, set, spike]\nroboflow:\n  license: CC BY 4.0\n"
+    )
+    return base
+
+
+def test_dataset_from_a_labelled_batch_splits_by_rally_and_adds_public_images(
+    tmp_path, permitted_video
+):
+    video, permission = permitted_video
+    batch = _labelled_batch(tmp_path, video)
+    output = tmp_path / "dataset"
+    share = 0.5
+    summary = build_dataset(
+        batch=batch,
+        video=video,
+        permission=permission,
+        output=output,
+        base=_base(tmp_path),
+        repeat=2,
+        valid_share=share,
+    )
+    assert summary["from_frames_project"] == 2 and summary["from_moments_project"] == 1
+    assert summary["unlabelled_tasks"] == {"frames": 1, "moments": 1}
+    assert summary["boxes"] == {"block": 1, "defense": 0, "serve": 0, "set": 1, "spike": 1}
+    assert (
+        summary["license"]
+        == "private match footage (development and evaluation only), and CC BY 4.0"
+    )
+
+    def stems(split):
+        return sorted(p.stem for p in (output / split / "labels").iterdir())
+
+    expected = {"train": [], "valid": []}
+    for frame, rally in ((5, 1), (7, 2), (12, 3)):
+        valid = in_valid(1, rally, share)
+        copies = 1 if valid else 2
+        expected["valid" if valid else "train"] += [
+            f"match_f{frame:07d}_{n}" for n in range(copies)
+        ]
+    assert stems("valid") == sorted(expected["valid"])
+    assert stems("train") == sorted([*expected["train"], "public_a"])
+
+    split = "valid" if in_valid(1, 3, share) else "train"
+    lines = (output / split / "labels" / "match_f0000012_0.txt").read_text().split()
+    assert lines[0] == "4" and lines[5] == "0"  # the attack and the block on that frame
+    moment = cv2.imread(str(output / split / "images" / "match_f0000012_0.jpg"))
+    assert abs(float(moment.mean()) - 12 * 6) < 4  # match frame start_frame + 3 - 1
+    split = "valid" if in_valid(1, 2, share) else "train"
+    assert (output / split / "labels" / "match_f0000007_0.txt").read_text() == ""
+    with pytest.raises(ValueError, match="new dataset"):
+        build_dataset(batch=batch, video=video, permission=permission, output=output)
+
+
+def test_rallies_split_the_same_way_every_time():
+    picked = [in_valid(1, rally, 0.2) for rally in range(1, 201)]
+    assert picked == [in_valid(1, rally, 0.2) for rally in range(1, 201)]
+    assert 20 < sum(picked) < 60

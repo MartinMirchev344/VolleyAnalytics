@@ -115,7 +115,7 @@ def resolve_dataset(dataset: Path, task: str, output: Path) -> tuple[Path, dict]
         "classes": names,
         "roboflow_url": roboflow.get("url"),
         "roboflow_version": roboflow.get("version"),
-        "license": roboflow.get("license"),
+        "license": roboflow.get("license") or source.get("license"),
     }
     cleaning = dataset / DEDUPLICATION_RECORD
     if cleaning.is_file():

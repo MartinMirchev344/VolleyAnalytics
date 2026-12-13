@@ -258,6 +258,23 @@ def build_parser() -> argparse.ArgumentParser:
     touch_labels.add_argument(
         "--min-score", type=float, default=0.25, help="Lowest model score pre-filled"
     )
+    touch_data = commands.add_parser(
+        "touch-dataset",
+        help="Build a YOLO action dataset from a labelled touch-label-export batch",
+    )
+    touch_data.add_argument("--batch", type=Path, required=True, help="Labelled batch folder")
+    touch_data.add_argument("--input", type=Path, required=True)
+    touch_data.add_argument("--permission-record", type=Path, required=True)
+    touch_data.add_argument("--output", type=Path, required=True, help="New dataset folder")
+    touch_data.add_argument(
+        "--base", type=Path, help="Public YOLO action dataset to draw extra train images from"
+    )
+    touch_data.add_argument("--base-sample", type=int, default=3000)
+    touch_data.add_argument(
+        "--repeat", type=int, default=5, help="Copies of each match train frame"
+    )
+    touch_data.add_argument("--valid-share", type=float, default=0.2, help="Share of rallies")
+    touch_data.add_argument("--seed", type=int, default=1)
     ball_frames = commands.add_parser(
         "ball-label-export", help="Export frame stretches for clicking the ball in play"
     )
@@ -743,6 +760,20 @@ def main(argv: list[str] | None = None) -> int:
                     output=args.output,
                     min_score=args.min_score,
                 )
+        elif args.command == "touch-dataset":
+            from volleyanalytics.touchlabels import build_dataset
+
+            result = build_dataset(
+                batch=args.batch,
+                video=args.input,
+                permission=args.permission_record,
+                output=args.output,
+                base=args.base,
+                base_sample=args.base_sample,
+                repeat=args.repeat,
+                valid_share=args.valid_share,
+                seed=args.seed,
+            )
         elif args.command == "ball-label-export":
             from volleyanalytics.labeling import export_ball_frames, parse_span
 

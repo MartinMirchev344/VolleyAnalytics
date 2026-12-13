@@ -346,6 +346,19 @@ projects.
 .\.venv\Scripts\python.exe -m volleyanalytics touch-label-export --match-id <match-uuid> --input <match.mp4> --permission-record <permission.json> --detections outputs/match/near-v1.json outputs/match/far-v1.json --held-out data/labeling/actions-01/batch.json data/labeling/actions-02/batch.json --output data/labeling/touches-01
 ```
 
+Once both projects are labelled and exported (`frames/export.json`, `moments/export.json`
+in the batch folder), `touch-dataset` builds a YOLO dataset from them. Each clip's box
+keyframes give match frames (clip frame n is match frame `start_frame + n - 1`), read
+again from the video. Frames are split by rally (`--valid-share` of rallies go to
+validation, so one rally never straddles the split). The few match train frames are
+copied `--repeat` times so that `--base-sample` images drawn from a public dataset
+(`--base`, same classes) do not swamp them; validation holds match frames only. `train`
+then fine-tunes from the action model in use.
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics touch-dataset --batch data/labeling/touches-01 --input <match.mp4> --permission-record <permission.json> --base data/datasets/volleyball_actions-v5-original-dedup --output data/datasets/touches-01
+```
+
 `render-rally` puts one rally on video with everything known about it. It tracks the
 players afresh, colouring those on the followed team's half. It links the saved ball
 detections into a path, drawn hollow where a short gap is filled in. It boxes each touch

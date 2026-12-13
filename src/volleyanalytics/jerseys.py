@@ -504,13 +504,15 @@ def checks(session: Session, match_id: UUID) -> dict:
     """How the model's touches of the followed team fared in a person's checks.
 
     Every touch the model saw was checked here: a rejected one was none of the team's ball
-    contacts, one with `model_skill` had another skill, the rest were right. Serves the
-    model missed come from the scoreboard. The team's touches that decided a point are all
-    known (point review added those the model missed), so the model's recall is measured
-    on them; the touches added on this page are listed, but other misses went unrecorded.
-    A deciding touch counts as seen when the model gave it its skill at a moment (an
-    attack the importer inferred, without a time, was not seen), and as graded right when
-    it also gave the reviewed grade.
+    contacts, one with `model_skill` had another skill, the rest were right. Touches the
+    importer inferred from the rally's order (a reception placed before the set that
+    follows it, with no detection and so no confidence) are counted apart: they measure
+    the rule, not the model. Serves the model missed come from the scoreboard. The team's
+    touches that decided a point are all known (point review added those the model
+    missed), so the model's recall is measured on them; the touches added on this page
+    are listed, but other misses went unrecorded.
+    A deciding touch counts as seen when the model detected it with its skill (an inferred
+    touch was not seen), and as graded right when it also had the reviewed grade.
     """
     followed = _followed(session, match_id)
     rows = session.execute(
@@ -523,6 +525,7 @@ def checks(session: Session, match_id: UUID) -> dict:
         )
     ).all()
     by_skill: dict[str, Counter] = {}
+    inferred: dict[str, Counter] = {}
     by_set: dict[int, Counter] = {}
     corrected: dict[str, Counter] = {}
     serves: dict[int, Counter] = {}
@@ -530,20 +533,22 @@ def checks(session: Session, match_id: UUID) -> dict:
     added = {"on_page": Counter(), "in_point_review": Counter()}
     for set_number, touch in rows:
         kept = touch.review_status != "rejected"
-        seen = touch.source == "model" and touch.video_sec is not None
+        seen = touch.source == "model" and touch.confidence is not None
+        skill = touch.model_skill or touch.skill
+        outcome = "rejected" if not kept else "other_skill" if touch.model_skill else "right"
         if seen:
-            skill = touch.model_skill or touch.skill
-            outcome = "rejected" if not kept else "other_skill" if touch.model_skill else "right"
             by_skill.setdefault(skill, Counter())[outcome] += 1
             by_set.setdefault(set_number, Counter())[outcome] += 1
             if kept and touch.model_skill:
                 corrected.setdefault(skill, Counter())[touch.skill] += 1
+        elif touch.source == "model" and touch.video_sec is not None:
+            inferred.setdefault(skill, Counter())[outcome] += 1
         elif touch.source == "human" and touch.skill != "fault":  # a fault is no contact
             added["on_page" if touch.video_sec is not None else "in_point_review"][touch.skill] += 1
         if not kept:
             continue
         if touch.skill == "serve":
-            by_model = touch.source == "model"
+            by_model = seen
             serves.setdefault(set_number, Counter())["model" if by_model else "not"] += 1
         if touch.grade in SCORING + LOSING and touch.skill != "fault":
             entry = deciding.setdefault(touch.skill, Counter())
@@ -556,7 +561,7 @@ def checks(session: Session, match_id: UUID) -> dict:
         total = counts.total()
         kept = total - counts["rejected"]
         return {
-            "seen": total,
+            "touches": total,
             "rejected": counts["rejected"],
             "other_skill": counts["other_skill"],
             "real_touch": round(kept / total, 3) if total else None,
@@ -569,13 +574,14 @@ def checks(session: Session, match_id: UUID) -> dict:
     def recall(counts: Counter) -> dict:
         return {key: counts[key] for key in ("total", "seen", "graded_right")}
 
-    order = [s for s in ("serve", *SKILLS) if s in by_skill or s in deciding]
+    order = [s for s in ("serve", *SKILLS) if s in by_skill or s in deciding or s in inferred]
     return {
         "model_touches": {
             **{skill: rates(by_skill[skill]) for skill in order if skill in by_skill},
             "all": rates(sum(by_skill.values(), Counter())),
         },
         "model_touches_by_set": {str(n): rates(c) for n, c in sorted(by_set.items())},
+        "inferred_touches": {skill: rates(inferred[skill]) for skill in order if skill in inferred},
         "corrected_to": {skill: dict(corrected[skill]) for skill in order if skill in corrected},
         "serves": {
             **{str(n): found(c) for n, c in sorted(serves.items())},

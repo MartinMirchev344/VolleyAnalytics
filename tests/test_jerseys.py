@@ -651,8 +651,15 @@ def test_checks_say_how_the_model_touches_fared(database):
         )
         # Set 2: the model saw the attack but called it in play; it was an error.
         r3 = _rally_with(session, match, 3, "home", [("away", "attack", "in_play", 65.0, 0.9)])
-        # Set 1: the importer inferred the kill (no time); the model did not see it.
-        _rally_with(session, match, 4, "away", [("away", "attack", "kill", None, None)])
+        # Set 1: the importer inferred the reception (placed before a set, no detection)
+        # and the kill (no time); the model saw neither.
+        _rally_with(
+            session,
+            match,
+            4,
+            "away",
+            [("away", "reception", "ok", 82.0, None), ("away", "attack", "kill", None, None)],
+        )
         r2.set_number = r3.set_number = 2
         serve, block = _ours(session, r2)
         serve.source, serve.video_sec, serve.confidence = "scoreboard", None, None
@@ -669,7 +676,7 @@ def test_checks_say_how_the_model_touches_fared(database):
     model = found["model_touches"]
     assert list(model) == ["serve", "reception", "attack", "block", "all"]
     assert model["reception"] == {
-        "seen": 1,
+        "touches": 1,
         "rejected": 0,
         "other_skill": 1,
         "real_touch": 1.0,
@@ -677,14 +684,23 @@ def test_checks_say_how_the_model_touches_fared(database):
     }
     assert (model["block"]["rejected"], model["block"]["real_touch"]) == (1, 0.0)
     assert model["all"] == {
-        "seen": 5,
+        "touches": 5,
         "rejected": 1,
         "other_skill": 1,
         "real_touch": 0.8,
         "right_skill": 0.6,
     }
     by_set = found["model_touches_by_set"]
-    assert (by_set["1"]["seen"], by_set["2"]["seen"], by_set["2"]["rejected"]) == (3, 2, 1)
+    assert (by_set["1"]["touches"], by_set["2"]["touches"], by_set["2"]["rejected"]) == (3, 2, 1)
+    assert found["inferred_touches"] == {
+        "reception": {
+            "touches": 1,
+            "rejected": 0,
+            "other_skill": 0,
+            "real_touch": 1.0,
+            "right_skill": 1.0,
+        }
+    }
     assert found["corrected_to"] == {"reception": {"set": 1}}
     assert found["serves"] == {
         "1": {"by_model": 1, "of": 1},

@@ -360,10 +360,16 @@ again from the video. Frames are split by rally (`--valid-share` of rallies go t
 validation, so one rally never straddles the split). The few match train frames are
 copied `--repeat` times so that `--base-sample` images drawn from a public dataset
 (`--base`, same classes) do not swamp them; validation holds match frames only. `train`
-then fine-tunes from the action model in use.
+then fine-tunes from the action model in use, at a low learning rate with the backbone
+left as it is. With Ultralytics' automatic rate, the first match's run was best after 2
+epochs and then got worse.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics touch-dataset --batch data/labeling/touches-01 --input <match.mp4> --permission-record <permission.json> --base data/datasets/volleyball_actions-v5-original-dedup --output data/datasets/touches-01
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics train --dataset data/datasets/touches-01 --task actions --base-model-manifest data/models/upstream-actions/model.json --output data/models/<new-model> --model-id "<name>" --image-size 640 --epochs 30 --optimizer AdamW --lr0 0.0002 --freeze 10 --device 0
 ```
 
 `render-rally` puts one rally on video with everything known about it. It tracks the
@@ -402,6 +408,8 @@ four kinds:
 | Ball track, batch 2 | Four rallies from all three sets, 240 frames | Held out | The track finds the ball in play in 208 of 218 frames (95.4%), raw detections in 202 (92.7%). Median error 1.3 px. Longest miss: 3 labelled frames for the track, 5 for raw detections (every 4th frame was labelled). 18 of 20 filled-in points are right |
 | Actions, near half, as events within 0.5 s | Three 3-minute stretches, 44 marked touches | Held out | Precision 0.65, recall 0.55. Serve 9 of 10, set 9/9, attack 4/9, block 2/6, reception, dig and freeball 0/10 |
 | The same, with the later rules: blocks from 2 frames, touches named from the scoreboard, serves placed at the end line | The same | In-sample | Precision 0.78, recall 0.66. Serve 9 of 10 with no false serve, reception 4 of 6 |
+| Actions, near half, fine-tuned on the first match's labelled touches (170 frames from other rallies of the same match, 3000 public images) | Five 3-minute stretches, 78 marked touches, none trained on | Held out from training; the rules were tuned on these labels | With the same rules: precision 0.68, recall 0.78. The model in use: 0.84 and 0.72. Serve 16 of 16, set 16/16, attack 8/16, block 9/11, reception, dig and freeball 12/19 (model in use: 15, 16, 8, 7 and 10). Most new false events are digs and blocks |
+| The same, at a confidence cut-off of 0.7 | The same | Chosen on | Fine-tuned: precision 0.85, recall 0.79. The model in use: 0.89 and 0.71. At about the same precision, the fine-tuned model finds 5-7 more of every 100 touches. Each finds 8 of 16 attacks; 7 of the misses are the same, seen weakly or as a block or set |
 | Scoreboard reading | 113 typed moments, 5-fold cross-validation | Held out in each fold | 105 of 113 exact (93%). Home digits 99%, guest digits 94% |
 | Point calls (how each point was won), as first stored | 128 reviewed points | Held out | 73 of 128 agree with the review (57%). With the stored serves since moved to the end-line rule (in-sample), 74 |
 | Point calls from a fresh import with the current rules | 128 reviewed points | In-sample | 89 of 128 (70%): set 1 32/40, set 2 27/41, set 3 30/47 |

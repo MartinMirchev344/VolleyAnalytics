@@ -22,6 +22,7 @@ from volleyanalytics.video import file_sha256
 
 ACTIONS = ("block", "defense", "serve", "set", "spike")
 SPLITS = ("train", "valid", "test")
+OPTIMIZERS = ("auto", "SGD", "AdamW")
 DEDUPLICATION_RECORD = "deduplication.json"
 
 
@@ -140,11 +141,28 @@ def train_detector(
     seed: int = 1,
     device: str = "0",
     dataset_source_sha256: str | None = None,
+    optimizer: str = "auto",
+    lr0: float | None = None,
+    freeze: int | None = None,
 ) -> dict:
+    """Fine-tune a permitted base model; `optimizer`, `lr0` and `freeze` (the number of first
+    layers left as they are) default to Ultralytics' own choices. Its "auto" optimizer picks
+    a learning rate for training from scratch, so a fine-tune names one with `lr0`."""
     if task not in ("players", "ball", "actions"):
         raise ValueError("Training supports the players, ball and actions tasks.")
     if image_size < 32 or epochs < 1 or patience < 1 or batch < 1:
         raise ValueError("image_size, epochs, patience and batch must be positive.")
+    if optimizer not in OPTIMIZERS:
+        raise ValueError(f"Optimizer must be one of {list(OPTIMIZERS)}.")
+    if lr0 is not None and (optimizer == "auto" or not 0 < lr0 < 1):
+        raise ValueError("lr0 needs a named optimizer (auto picks its own) and 0 < lr0 < 1.")
+    if freeze is not None and freeze < 0:
+        raise ValueError("freeze is a number of layers, 0 or more.")
+    tuning = {"optimizer": optimizer}
+    if lr0 is not None:
+        tuning["lr0"] = lr0
+    if freeze is not None:
+        tuning["freeze"] = freeze
     if output.exists():
         raise ValueError("Use a new model folder; trained models are never overwritten.")
     base_record, base_checkpoint = require_model_permission(
@@ -176,6 +194,7 @@ def train_detector(
             exist_ok=False,
             plots=False,
             verbose=False,
+            **tuning,
         )
     except Exception:
         # Keep the folder (it holds the run's logs) but make the failure obvious.
@@ -231,6 +250,7 @@ def train_detector(
                 "batch": batch,
                 "seed": seed,
                 "device": device,
+                **tuning,
             },
             "versions": {name: version(name) for name in ("torch", "ultralytics")},
             **metrics,

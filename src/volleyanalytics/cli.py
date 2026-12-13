@@ -221,6 +221,9 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--seed", type=int, default=1)
     train.add_argument("--dataset-source-sha256", help="Hash of the downloaded dataset zip")
     train.add_argument("--device", default="0", help="cpu or CUDA device index (e.g. 0)")
+    train.add_argument("--optimizer", choices=("auto", "SGD", "AdamW"), default="auto")
+    train.add_argument("--lr0", type=float, help="Learning rate (needs a named --optimizer)")
+    train.add_argument("--freeze", type=int, help="Leave this many first layers as they are")
     dedupe = commands.add_parser(
         "dataset-dedupe",
         help="Copy a YOLO dataset so that no image appears in more than one split",
@@ -631,6 +634,9 @@ def main(argv: list[str] | None = None) -> int:
                 seed=args.seed,
                 device=args.device,
                 dataset_source_sha256=args.dataset_source_sha256,
+                optimizer=args.optimizer,
+                lr0=args.lr0,
+                freeze=args.freeze,
             )
         elif args.command == "dataset-dedupe":
             from volleyanalytics.training import remove_cross_split_duplicates

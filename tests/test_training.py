@@ -116,6 +116,9 @@ def test_training_writes_a_usable_manifest(tmp_path):
         workers=0,
         device="cpu",
         dataset_source_sha256="abc",
+        optimizer="AdamW",
+        lr0=0.0002,
+        freeze=2,
     )
     record, checkpoint = require_model_permission(output / "model.json", "ball")
     assert record["volleyball_specific"] is True and record["class_map"] == {
@@ -125,6 +128,17 @@ def test_training_writes_a_usable_manifest(tmp_path):
     assert manifest["training"]["base_model_id"] == "random base"
     assert manifest["training"]["dataset_source_sha256"] == "abc"
     assert manifest["training"]["epochs_run"] == 1
+    settings = manifest["training"]["settings"]
+    assert (settings["optimizer"], settings["lr0"], settings["freeze"]) == ("AdamW", 0.0002, 2)
+    with pytest.raises(ValueError, match="named optimizer"):
+        train_detector(
+            dataset=tmp_path / "ball",
+            task="ball",
+            base_manifest=base_manifest,
+            output=tmp_path / "other",
+            model_id="auto picks its own rate",
+            lr0=0.0002,
+        )
     with pytest.raises(ValueError, match="never overwritten"):
         train_detector(
             dataset=tmp_path / "ball",

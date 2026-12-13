@@ -151,7 +151,10 @@ action rules were tuned with), with their own minimum confidence (`--ball-min-co
 `train` fine-tunes a licensed detector on a YOLO-format dataset (the VolleyVision ball,
 player or actions datasets) and writes a new model folder whose manifest records the base
 model, dataset version and source hash, settings and validation metrics. Trained models
-are never overwritten. `dataset-dedupe` first copies a dataset so that no image appears in
+are never overwritten. Ultralytics' automatic optimizer sets a learning rate for training
+from scratch, which undoes much of what a domain model already knows; a fine-tune names
+one (`--optimizer AdamW --lr0 0.0002`) and may keep the first layers as they are
+(`--freeze`). `dataset-dedupe` first copies a dataset so that no image appears in
 more than one split (otherwise validation and test scores are inflated); the manifest
 records what was removed.
 

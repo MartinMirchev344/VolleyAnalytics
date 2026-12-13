@@ -451,6 +451,7 @@ def touches(session: Session, match_id: UUID) -> dict:
             "model_grade": touch.model_grade,
             "checked_grade": touch.checked_grade,
             "source": touch.source,
+            "confidence": touch.confidence,
             "video_sec": touch.video_sec,
             "rejected": touch.review_status == "rejected",
             "checked_by_person": touch.checked_at is not None,

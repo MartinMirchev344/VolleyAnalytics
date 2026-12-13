@@ -70,3 +70,35 @@ def box_at():
         return [float(x - 20), float(y - 150), float(x + 20), float(y)]
 
     return place
+
+
+@pytest.fixture
+def permitted_video(tmp_path):
+    """A 40-frame, 10 fps video whose frame brightness encodes its index, and its permission."""
+    import json
+
+    import cv2
+    import numpy as np
+
+    from volleyanalytics.video import file_sha256
+
+    video = tmp_path / "match.avi"
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 10, (320, 240))
+    for index in range(40):
+        writer.write(np.full((240, 320, 3), index * 6, dtype=np.uint8))
+    writer.release()
+    permission = tmp_path / "permission.json"
+    permission.write_text(
+        json.dumps(
+            {
+                "recording_id": "match",
+                "sha256": file_sha256(video),
+                "owner": "test",
+                "permission_evidence": "fixture",
+                "allowed_uses": "tests",
+                "split": "development",
+                "processing_permitted": True,
+            }
+        )
+    )
+    return video, permission

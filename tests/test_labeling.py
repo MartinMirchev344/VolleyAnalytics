@@ -24,29 +24,6 @@ from volleyanalytics.labeling import (
 from volleyanalytics.video import file_sha256
 
 
-def _video_with_permission(tmp_path, frames=40, fps=10):
-    video = tmp_path / "match.avi"
-    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), fps, (320, 240))
-    for index in range(frames):  # Each frame's brightness encodes its index.
-        writer.write(np.full((240, 320, 3), index * 6, dtype=np.uint8))
-    writer.release()
-    permission = tmp_path / "permission.json"
-    permission.write_text(
-        json.dumps(
-            {
-                "recording_id": "match",
-                "sha256": file_sha256(video),
-                "owner": "test",
-                "permission_evidence": "fixture",
-                "allowed_uses": "tests",
-                "split": "development",
-                "processing_permitted": True,
-            }
-        )
-    )
-    return video, permission
-
-
 def test_clock_and_span_parsing():
     assert parse_clock("75") == 75 and parse_clock("14:05") == 845
     assert parse_clock("1:02:30.5") == 3750.5
@@ -64,8 +41,8 @@ def test_action_config_lists_the_touch_skills():
     assert root.find("Video").get("frameRate") == "29.97"
 
 
-def test_action_clips_hold_exact_frames(tmp_path):
-    video, permission = _video_with_permission(tmp_path)
+def test_action_clips_hold_exact_frames(tmp_path, permitted_video):
+    video, permission = permitted_video
     output = tmp_path / "actions-01"
     summary = export_action_clips(
         video=video, permission=permission, output=output, spans=[(2.5, 3.0), (0.5, 1.2)]
@@ -99,8 +76,8 @@ def test_action_clips_hold_exact_frames(tmp_path):
         export_action_clips(video=video, permission=permission, output=output, spans=[(0, 1)])
 
 
-def test_ball_frames_are_every_step_th_frame_of_each_span(tmp_path):
-    video, permission = _video_with_permission(tmp_path)
+def test_ball_frames_are_every_step_th_frame_of_each_span(tmp_path, permitted_video):
+    video, permission = permitted_video
     output = tmp_path / "ball-01"
     summary = export_ball_frames(
         video=video, permission=permission, output=output, spans=[(2.5, 3.0), (0.5, 1.2)], step=2

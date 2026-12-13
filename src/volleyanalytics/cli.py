@@ -237,6 +237,27 @@ def build_parser() -> argparse.ArgumentParser:
     clips.add_argument(
         "--clip", action="append", required=True, help="Match time span such as 14:00-17:00"
     )
+    touch_labels = commands.add_parser(
+        "touch-label-export",
+        help="Export a checked match's touches as frames and clips to label for training",
+    )
+    touch_labels.add_argument("--match-id", type=UUID, required=True)
+    touch_labels.add_argument("--input", type=Path, required=True)
+    touch_labels.add_argument("--permission-record", type=Path, required=True)
+    touch_labels.add_argument(
+        "--detections", type=Path, nargs="+", required=True, help="match-detect files (per half)"
+    )
+    touch_labels.add_argument(
+        "--held-out",
+        type=Path,
+        nargs="*",
+        default=[],
+        help="batch.json of held-out label-actions-export batches, whose rallies are left out",
+    )
+    touch_labels.add_argument("--output", type=Path, required=True, help="New batch folder")
+    touch_labels.add_argument(
+        "--min-score", type=float, default=0.25, help="Lowest model score pre-filled"
+    )
     ball_frames = commands.add_parser(
         "ball-label-export", help="Export frame stretches for clicking the ball in play"
     )
@@ -707,6 +728,21 @@ def main(argv: list[str] | None = None) -> int:
                 output=args.output,
                 spans=[parse_span(text) for text in args.clip],
             )
+        elif args.command == "touch-label-export":
+            from volleyanalytics.db import session_scope
+            from volleyanalytics.touchlabels import export_touch_labels
+
+            with session_scope() as session:
+                result = export_touch_labels(
+                    session=session,
+                    match_id=args.match_id,
+                    video=args.input,
+                    permission=args.permission_record,
+                    detections=args.detections,
+                    held_out=args.held_out,
+                    output=args.output,
+                    min_score=args.min_score,
+                )
         elif args.command == "ball-label-export":
             from volleyanalytics.labeling import export_ball_frames, parse_span
 

@@ -327,6 +327,25 @@ the model missed), so they are where its misses are counted.
 .\.venv\Scripts\python.exe -m volleyanalytics jerseys --match-id <match-uuid> --summary
 ```
 
+`touch-label-export` turns a checked match into labelling work for training the action
+model. A detector learns from every box in a frame and takes an action left without one
+for nothing happening, and the checks cover only the followed team, so a person labels
+each frame in full in Label Studio, from a pre-filled start. **Frames:** an image at each
+touch of the followed team that the model detected or that was added on the jersey page,
+with the action model's boxes on it (one per player). A kept touch's box carries its
+checked skill (reception, dig and freeball as `defense`, attack as `spike`); a rejected
+touch's box stays, flagged in the task, since a block jump that missed the ball is still
+a block to the eye. **Moments:** a short clip for each touch known without a time (a
+deciding touch point review added, a serve from the scoreboard) or with a guessed one (a
+reception inferred from the rally's order), on which the person boxes the player at the
+moment of the touch. Rallies inside held-out evaluation batches (`--held-out`) are left
+out, so those stay held out. The `frames` and `moments` folders are two Label Studio
+projects.
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics touch-label-export --match-id <match-uuid> --input <match.mp4> --permission-record <permission.json> --detections outputs/match/near-v1.json outputs/match/far-v1.json --held-out data/labeling/actions-01/batch.json data/labeling/actions-02/batch.json --output data/labeling/touches-01
+```
+
 `render-rally` puts one rally on video with everything known about it. It tracks the
 players afresh, colouring those on the followed team's half. It links the saved ball
 detections into a path, drawn hollow where a short gap is filled in. It boxes each touch

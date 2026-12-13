@@ -338,7 +338,11 @@ touch's box stays, flagged in the task, since a block jump that missed the ball 
 a block to the eye. **Moments:** a short clip for each touch known without a time (a
 deciding touch point review added, a serve from the scoreboard) or with a guessed one (a
 reception inferred from the rally's order), on which the person boxes the player at the
-moment of the touch. Rallies inside held-out evaluation batches (`--held-out`) are left
+moment of the touch. The clip runs from the team's timed touch before it to the one after,
+within the part of the rally where such a touch comes: a serve 6 s or more after the
+score last changed, a touch that decided the point 3-12 s before the scoreboard changed,
+a reception up to 3 s before the team's set. These bounds held for all 100 timed touches
+of the first match; the first batch's fixed clips missed 12 of 63 touches. Rallies inside held-out evaluation batches (`--held-out`) are left
 out, so those stay held out. The `frames` and `moments` folders are two Label Studio
 projects.
 

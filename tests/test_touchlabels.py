@@ -11,6 +11,7 @@ from volleyanalytics.touchlabels import (
     frames_label_config,
     held_out_spans,
     in_valid,
+    moment_window,
     moments_label_config,
     plan_batch,
     write_batch,
@@ -25,6 +26,8 @@ A, B, C = [10.0, 10.0, 50.0, 90.0], [100.0, 20.0, 140.0, 100.0], [200.0, 30.0, 2
 def _touch(touch_id, skill, video_sec, **extra):
     return {
         "id": touch_id,
+        "rally_id": "r1",
+        "sequence": 1,
         "set": 1,
         "rally": 1,
         "skill": skill,
@@ -82,9 +85,11 @@ def test_plan_puts_timed_touches_on_frames_and_others_in_clips():
         ),
         _touch("t6", "reception", 6.0, confidence=None),  # inferred, its time a guess
         _touch("t7", "fault", None, source="human", confidence=None),
-        _touch("t8", "set", 2.0, rally=9, rally_start_sec=99.0, rally_end_sec=110.0),
+        _touch("t8", "set", 2.0, rally_id="r9", rally=9, rally_start_sec=99.0, rally_end_sec=110.0),
         _touch("t9", "reception", 7.0, confidence=None, rejected=True),
     ]
+    for number, touch in enumerate(touches, start=1):
+        touch["sequence"] = number
     listing = {"teams": {"away": "Club"}, "followed_side": "away", "touches": touches}
     boxes = {"t1": {"half": "near", "boxes": {"20": A}}, "t2": {"half": "near", "boxes": {"30": B}}}
     seen = {
@@ -102,13 +107,41 @@ def test_plan_puts_timed_touches_on_frames_and_others_in_clips():
     assert frames[2]["boxes"] == [] and "draw it" in frames[2]["note"]
 
     spans = {m["touch_id"]: (m["start_frame"], m["end_frame"], m["label"]) for m in moments}
+    # Clips start after the timed dig before them (t2 was rejected, t6's time is a guess).
     assert spans == {
-        "t4": (60, 145, "spike"),  # 2 s more before the rally's end clip
-        "t5": (50, 150, "serve"),
-        "t6": (35, 75, "defense"),  # around the guess
+        "t4": (43, 120, "spike"),  # and end 3 s before the scoreboard changed
+        "t5": (60, 110, "serve"),
+        "t6": (60, 120, "defense"),
     }
     assert "point review" in moments[0]["note"] and "label it spike" in moments[0]["note"]
     assert left_out == {"held_out": 1, "not_a_contact": 1}
+
+
+def _untimed(skill, start, end, grade="in_play"):
+    return _touch("u", skill, None, grade=grade, rally_start_sec=start, rally_end_sec=end)
+
+
+def test_a_deciding_touch_is_looked_for_before_the_scoreboard_changed():
+    kill = _untimed("attack", 100.0, 140.0, grade="kill")
+    assert moment_window(kill, None, None) == (128.0, 137.0)
+    # After the team's timed set, which came first.
+    assert moment_window(kill, (128.0, "set"), None) == (128.3, 136.0)
+    # A neighbour that leaves no room is not believed; the rally decides.
+    assert moment_window(kill, (110.0, "dig"), None) == (128.0, 137.0)
+
+
+def test_a_serve_is_looked_for_before_the_teams_next_touch_or_the_rallys_end():
+    serve = _untimed("serve", 200.0, 240.0)
+    # The other team plays first, so the next touch can be long after.
+    assert moment_window(serve, None, (222.0, "dig")) == (206.0, 221.7)
+    # A long rally with nothing timed: the last 25 s before the end's margin.
+    assert moment_window(_untimed("serve", 300.0, 345.0), None, None) == (316.0, 341.0)
+
+
+def test_a_reception_is_looked_for_just_before_the_set_or_early_in_the_rally():
+    reception = _untimed("reception", 400.0, 430.0)
+    assert moment_window(reception, None, (412.0, "set")) == (409.0, 411.7)
+    assert moment_window(_untimed("reception", 500.0, 540.0), None, None) == (506.0, 531.0)
 
 
 def test_held_out_spans_come_from_batches_of_the_same_recording(tmp_path):

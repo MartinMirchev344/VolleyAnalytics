@@ -12,7 +12,9 @@ team, so each frame is labelled in full by a person, starting from what is known
 - **Moments:** a short clip for each touch known without a time (a deciding touch point
   review added, a serve taken from the scoreboard) or with an estimated one (a reception
   inferred from the rally's order, with no detection), where the person draws the
-  player's box at the moment of the touch.
+  player's box at the moment of the touch. The clip covers where the touch can be: after
+  the team's timed touch before it and before the one after it, in the part of the rally
+  such a touch comes in (`moment_window`).
 
 Rallies inside held-out evaluation stretches are left out, so those stretches stay held
 out. Faults are not ball contacts and get no box.
@@ -32,16 +34,25 @@ from volleyanalytics.actions import SKILL_TO_CLASS
 from volleyanalytics.evaluation import iou
 from volleyanalytics.labeling import rectangle_result
 from volleyanalytics.provenance import load_json, require_video_permission
+from volleyanalytics.review import LOSING, SCORING
 from volleyanalytics.training import ACTIONS
 from volleyanalytics.video import file_sha256, inspect_video, open_video
 
 MIN_SCORE = 0.25  # model boxes below this are not pre-filled
 SAME_PLAYER_IOU = 0.6  # a box overlapping a better one this much is the same player
 TOUCH_BOX_IOU = 0.5  # a pre-filled box this close to a touch's box is that touch
-MOMENT_LEAD_SEC = 2.0  # a deciding touch's clip starts this much before the jersey page's
-# An inferred reception's clip, around its estimated time (1.5 s before the next set).
-INFERRED_BEFORE_SEC = 2.5
-INFERRED_AFTER_SEC = 1.5
+# Where a touch without a time can be. Measured on the first match: each of its 100 timed
+# serves, attacks, receptions, digs, freeballs and blocks, treated as untimed, fell inside.
+SAME_SIDE_SEC = 8.0  # the team's next touch, the ball not crossing, came within 7.6 s
+OTHER_SIDE_SEC = 16.0  # after its serve, attack or block the other team plays first
+SENDS_OVER = ("serve", "attack", "block")
+RECEPTION_TO_SET_SEC = 3.0  # a reception came 0.9-1.6 s before the team's set
+DECIDING_FROM_END_SEC = 12.0  # a touch that won or lost the point came 4.9-10 s
+DECIDING_TO_END_SEC = 3.0  # before the scoreboard changed
+SERVE_AFTER_START_SEC = 6.0  # a serve came 7.8-35 s after the score last changed
+SERVE_TO_END_SEC = 4.0  # and 5.2 s or more before it changed again
+NEIGHBOUR_MARGIN_SEC = 0.3
+MAX_MOMENT_SEC = 25.0
 COLOURS = {
     "serve": "#f2b632",
     "defense": "#0e7a84",
@@ -142,6 +153,52 @@ def _in_spans(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
     return any(start < b and a < end for a, b in spans)
 
 
+def moment_window(
+    touch: dict, before: tuple[float, str] | None, after: tuple[float, str] | None
+) -> tuple[float, float]:
+    """Seconds where a touch without a time can be: `(start, end)`.
+
+    `before` and `after` are the team's nearest timed touches in the rally, as
+    `(video_sec, skill)`. Where they leave less than a second, the rally alone decides.
+    """
+    start, end, skill = touch["rally_start_sec"] or 0.0, touch["rally_end_sec"], touch["skill"]
+    low = start + (SERVE_AFTER_START_SEC if skill in ("serve", "reception") else 0.0)
+    high = end if end is not None else low + 2 * MAX_MOMENT_SEC
+    if end is not None and touch["grade"] in SCORING + LOSING:
+        low, high = max(low, end - DECIDING_FROM_END_SEC), min(high, end - DECIDING_TO_END_SEC)
+    elif end is not None and skill == "serve":
+        high = min(high, end - SERVE_TO_END_SEC)
+    rally = (low, high)
+    if before is not None:
+        reach = OTHER_SIDE_SEC if before[1] in SENDS_OVER else SAME_SIDE_SEC
+        low, high = max(low, before[0] + NEIGHBOUR_MARGIN_SEC), min(high, before[0] + reach)
+    if after is not None:
+        if skill == "reception" and after[1] == "set":
+            reach = RECEPTION_TO_SET_SEC
+        else:
+            reach = OTHER_SIDE_SEC if skill in SENDS_OVER else SAME_SIDE_SEC
+        low, high = max(low, after[0] - reach), min(high, after[0] - NEIGHBOUR_MARGIN_SEC)
+    if high - low < 1.0:
+        low, high = rally
+    if high - low > MAX_MOMENT_SEC:
+        if skill == "reception" and after is None:  # it follows the serve, early on
+            high = low + MAX_MOMENT_SEC
+        else:
+            low = high - MAX_MOMENT_SEC
+    return low, high
+
+
+def _timed_by_rally(touches: list[dict]) -> dict[str, list[tuple[int, float, str]]]:
+    """Each rally's kept touches with a measured time: (sequence, video_sec, skill)."""
+    found: dict[str, list[tuple[int, float, str]]] = {}
+    for touch in touches:
+        inferred = touch["source"] == "model" and touch["confidence"] is None
+        if touch["video_sec"] is not None and not touch["rejected"] and not inferred:
+            entry = (touch["sequence"], touch["video_sec"], touch["skill"])
+            found.setdefault(touch["rally_id"], []).append(entry)
+    return found
+
+
 def plan_batch(
     listing: dict,
     boxes: dict[str, dict],
@@ -156,6 +213,7 @@ def plan_batch(
     box by frame), `seen` the saved model detections by frame.
     """
     team = listing["teams"][listing["followed_side"]]
+    timed = _timed_by_rally(listing["touches"])
     at: dict[int, list[dict]] = {}
     moments = []
     left_out = {"held_out": 0, "not_a_contact": 0}
@@ -175,16 +233,17 @@ def plan_batch(
             at.setdefault(round(touch["video_sec"] * fps), []).append({**touch, "where": where})
         elif not touch["rejected"]:
             if inferred and touch["video_sec"] is not None:
-                start = touch["video_sec"] - INFERRED_BEFORE_SEC
-                clip = {"start": start, "end": touch["video_sec"] + INFERRED_AFTER_SEC}
                 source = "from the rally's order (its time is a guess)"
+            elif touch["source"] == "scoreboard":
+                source = "from the scoreboard"
             else:
-                clip = touch["clip"]
-                lead = 0.0 if touch["skill"] == "serve" else MOMENT_LEAD_SEC
-                clip = {"start": clip["start"] - lead, "end": clip["end"]}
-                source = (
-                    "from the scoreboard" if touch["source"] == "scoreboard" else "in point review"
-                )
+                source = "in point review"
+            others = timed.get(touch["rally_id"], [])
+            sequence = touch["sequence"]
+            before = max(((s, k) for q, s, k in others if q < sequence), default=None)
+            after = min(((s, k) for q, s, k in others if q > sequence), default=None)
+            low, high = moment_window(touch, before, after)
+            clip = {"start": low, "end": high}
             first = max(round(clip["start"] * fps), 0)
             moments.append(
                 {

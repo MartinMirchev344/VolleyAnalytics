@@ -13,7 +13,7 @@ Definitions (also printed with every report):
   not recorded). Otherwise 'unclassified' (e.g. a penalty).
 - Rejected records never count. By default unreviewed records count and the report says
   how many there are; with reviewed_only, only confirmed/corrected records count. A touch
-  a person checked on the jersey page counts as reviewed.
+  a person checked in touch checking counts as reviewed.
 """
 
 from uuid import UUID

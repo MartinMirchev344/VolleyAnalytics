@@ -156,7 +156,7 @@ def labelled_near(
 
 
 def rally_context(session: Session, match_id: UUID, set_number: int, rally_number: int) -> dict:
-    """The rally as the review page lists it, its stored touches, the score before it, and
+    """The rally as point review lists it, its stored touches, the score before it, and
     how the followed team won its earlier points in the set (reviewed ones only)."""
     listed = rallies(session, match_id)
     in_set = [r for r in listed["rallies"] if r["set"] == set_number]

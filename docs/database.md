@@ -20,7 +20,7 @@ stand in for PostgreSQL tests.
 | | touches | `model_grade`: the model's own grade, kept when a review changed it |
 | `0005_touch_check` | touches | `model_skill`: the model's own skill, kept when a person corrected it |
 | `0006_checked_grade` | touches | `checked_grade`: a grade a person gave a touch that did not decide the point |
-| `0007_touch_checked` | touches | `checked_at`: when a person checked the touch on the jersey page |
+| `0007_touch_checked` | touches | `checked_at`: when a person checked the touch in touch checking |
 | `0008_organizations` | organizations | A club account. Every team, player, match and video belongs to one; existing records went into "Local", which the CLI uses. Team names and video hashes are unique within an organization |
 
 Composite foreign keys guarantee that a touch's rally and player belong to the same match,
@@ -47,7 +47,7 @@ rallies and touches, so a correction changes every derived number consistently.
   `model`, `human`), an optional confidence and a review status. Rejected records never
   count. By default unreviewed records count and the report states how many there are
   ("AI ESTIMATE"). `--reviewed-only` counts only confirmed or corrected records. A touch
-  a person checked on the jersey page (`checked_at`) counts as reviewed.
+  a person checked in touch checking (`checked_at`) counts as reviewed.
 - **Per player:** sets (starting zone or `*`), points (kills + aces + block points),
   BP (points scored while their team served), W-L (points minus touches graded `error`
   or `blocked`), serve tot/err/ace, reception tot/err/positive%/perfect%, attack

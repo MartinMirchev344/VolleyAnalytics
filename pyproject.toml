@@ -26,9 +26,6 @@ volleyanalytics = "volleyanalytics.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.setuptools.package-data]
-volleyanalytics = ["review.html", "jerseys.html"]
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["integration: requires an explicitly configured PostgreSQL test database"]

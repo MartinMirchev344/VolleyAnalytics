@@ -5,7 +5,7 @@ one, as "nothing happens here". The followed team's checks say nothing about the
 team, so each frame is labelled in full by a person, starting from what is known:
 
 - **Frames:** one image at each touch of the followed team that has a time (the model's,
-  kept or rejected, and those added on the jersey page). It is pre-filled with the action
+  kept or rejected, and those added in touch checking). It is pre-filled with the action
   model's boxes on that frame (a box over another of the same player is dropped); a kept
   touch's own box carries its checked skill. A rejected touch's box stays, flagged in the
   task's note: a block jump that missed the ball is still a block to the eye.

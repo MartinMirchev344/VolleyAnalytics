@@ -2,16 +2,12 @@
 corrections that keep the reviewed call, and the local page."""
 
 import json
-import threading
-import urllib.error
-import urllib.request
 
 import pytest
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
 from volleyanalytics.jerseys import (
-    JerseyServer,
     add_touch,
     assign,
     check_set,
@@ -314,67 +310,6 @@ def test_player_boxes_come_from_detections_of_the_same_video(database, tmp_path)
         path.write_text(json.dumps(saved | {"video_sha256": "cd" * 32}), encoding="utf-8")
         with pytest.raises(ValueError, match="different video"):
             player_boxes(session, match.id, [path])
-
-
-@pytest.mark.integration
-def test_jersey_page_serves_touches_boxes_and_numbers(database, tmp_path):
-    with Session(database) as session, session.begin():
-        match = _match(session)
-        rally = _rally_with(session, match, 1, "away", [("away", "attack", "kill", 25.0, 0.9)])
-        match_id, touch_id, rally_id = match.id, _ours(session, rally)[0].id, rally.id
-    video = tmp_path / "match.mp4"
-    video.write_bytes(bytes(range(256)) * 4)
-    boxes = {str(touch_id): {"half": "near", "boxes": {"750": [1.0, 2.0, 3.0, 4.0]}}}
-    server = JerseyServer(("127.0.0.1", 0), sessionmaker(database), match_id, video, boxes)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    base = f"http://127.0.0.1:{server.server_address[1]}"
-
-    def post(path, body, kind="application/json"):
-        request = urllib.request.Request(
-            base + path, data=json.dumps(body).encode(), headers={"Content-Type": kind}
-        )
-        with urllib.request.urlopen(request) as response:
-            return json.load(response)
-
-    try:
-        with urllib.request.urlopen(base + "/") as response:
-            assert b"jersey numbers" in response.read()
-        with urllib.request.urlopen(base + "/api/touches") as response:
-            assert json.load(response)["touches"][0]["id"] == str(touch_id)
-        with urllib.request.urlopen(base + "/api/boxes") as response:
-            assert json.load(response) == boxes
-        part = urllib.request.Request(base + "/video", headers={"Range": "bytes=0-3"})
-        with urllib.request.urlopen(part) as response:
-            assert response.status == 206 and response.read() == bytes(range(4))
-        listed = post("/api/check", {"set": 1, "checked": True})
-        assert listed["sets"] == [{"set": 1, "checked": True}]
-        assert listed["touches"][0]["checked_by_person"]
-
-        body = {"touch_id": str(touch_id), "jersey_number": 10}
-        with pytest.raises(urllib.error.HTTPError) as refused:
-            post("/api/jersey", body, kind="text/plain")
-        assert refused.value.code == 404
-        listed = post("/api/jersey", body)
-        assert listed["touches"][0]["jersey"] == 10 and listed["named"] == 1
-        listed = post("/api/player", {"jersey_number": 10, "name": "Setter", "libero": False})
-        assert listed["roster"] == [
-            {"jersey_number": 10, "name": "Setter", "libero": False, "touches": 1}
-        ]
-        listed = post("/api/add", {"rally_id": str(rally_id), "skill": "dig", "video_sec": 24})
-        dig = listed["touches"][0]
-        assert (dig["skill"], dig["source"], dig["video_sec"]) == ("dig", "human", 24.0)
-        listed = post("/api/remove", {"touch_id": dig["id"]})
-        assert [t["id"] for t in listed["touches"]] == [str(touch_id)]
-        listed = post("/api/touch", {"touch_id": str(touch_id), "rejected": True})
-        assert listed["touches"][0]["rejected"] and listed["checked"] == 0
-        for wrong in ({**body, "jersey_number": 100}, {"touch_id": 5, "jersey_number": 1}, []):
-            with pytest.raises(urllib.error.HTTPError) as rejected:
-                post("/api/jersey", wrong)
-            assert rejected.value.code == 400
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def _state(session, rally):

@@ -1,6 +1,6 @@
-"""Check the followed team's touches and name their players, on a local page.
+"""Check the followed team's touches and name their players (the app's Touch checking).
 
-The page plays each of the followed team's touches and, where the action model saw the
+The screen plays each of the followed team's touches and, where the action model saw the
 touch, zooms in on the player's box (see `showcase.touch_boxes`). The reviewer types the
 jersey number. A number becomes the match's roster entry for that number (a player named
 "#N" until given a name), and the touch's `roster_id` points at it, so the box score gets
@@ -13,7 +13,7 @@ another serve in the same turn, else of the turn six (twelve, ...) before or aft
 the set. A set gets the number that set most often in that set, once it is seen twice.
 Nothing else is suggested.
 
-The page also corrects the touches the model saw. A touch that was none of the followed
+The screen also corrects the touches the model saw. A touch that was none of the followed
 team's ball contacts (nobody touched the ball, say a block without contact; it was the
 other team; or it is listed twice, as when a serve already known from the scoreboard is
 seen as an attack) is rejected: it stays stored, out of the box score. A touch of the
@@ -30,27 +30,22 @@ A touch changed here, or in a set marked as checked, records when a person check
 the record from all its touches.
 """
 
-import json
 from collections import Counter
 from datetime import UTC, datetime
-from http import HTTPStatus
-from http.server import ThreadingHTTPServer
 from math import isfinite
 from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
 from volleyanalytics.boxscore import NEUTRAL
 from volleyanalytics.models import Match, MatchRoster, Player, Rally, SetLineup, Touch, Video
 from volleyanalytics.review import (
     LOSING,
     SCORING,
-    ReviewHandler,
     _followed,
     decide,
-    match_video,
     rallies,
     reviewed_call,
 )
@@ -642,126 +637,3 @@ def player_boxes(
         }
         for n, found in touch_boxes(asked, saved, video.fps).items()
     }
-
-
-PAGE = Path(__file__).with_name("jerseys.html")
-
-
-class JerseyServer(ThreadingHTTPServer):
-    daemon_threads = True
-
-    def __init__(self, address, sessions: sessionmaker, match_id: UUID, video: Path, boxes: dict):
-        super().__init__(address, JerseyHandler)
-        self.sessions, self.match_id, self.video, self.boxes = sessions, match_id, video, boxes
-
-
-class JerseyHandler(ReviewHandler):
-    """Serves this page; the video and the JSON replies work as in point review."""
-
-    server: JerseyServer
-
-    def do_GET(self):  # noqa: N802
-        if self.path == "/":
-            self._send(HTTPStatus.OK, PAGE.read_bytes(), "text/html; charset=utf-8")
-        elif self.path == "/api/touches":
-            self._listing()
-        elif self.path == "/api/boxes":
-            self._json(HTTPStatus.OK, self.server.boxes)
-        elif self.path == "/video":
-            self._video()
-        else:
-            self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
-
-    def do_POST(self):  # noqa: N802
-        # Only JSON, as in point review: another site cannot send it without a preflight.
-        paths = (
-            "/api/jersey",
-            "/api/player",
-            "/api/touch",
-            "/api/add",
-            "/api/remove",
-            "/api/check",
-        )
-        if self.path not in paths or not self.headers.get("Content-Type", "").startswith(
-            "application/json"
-        ):
-            self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
-            return
-        try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-            if not isinstance(body, dict):
-                raise ValueError("Send a JSON object.")
-            match_id = self.server.match_id
-            with self.server.sessions.begin() as session:
-                if self.path == "/api/jersey":
-                    assign(session, match_id, UUID(body["touch_id"]), body["jersey_number"])
-                elif self.path == "/api/add":
-                    add_touch(
-                        session,
-                        match_id,
-                        UUID(body["rally_id"]),
-                        body["skill"],
-                        body["video_sec"],
-                    )
-                elif self.path == "/api/remove":
-                    remove_touch(session, match_id, UUID(body["touch_id"]))
-                elif self.path == "/api/check":
-                    check_set(session, match_id, body["set"], body["checked"])
-                elif self.path == "/api/touch":
-                    correct(
-                        session,
-                        match_id,
-                        UUID(body["touch_id"]),
-                        rejected=body.get("rejected"),
-                        skill=body.get("skill"),
-                        grade=body.get("grade"),
-                    )
-                else:
-                    update_player(
-                        session,
-                        match_id,
-                        body["jersey_number"],
-                        body.get("name"),
-                        body.get("libero"),
-                    )
-        except (ValueError, KeyError, TypeError, AttributeError) as error:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
-            return
-        self._listing()
-
-    def _listing(self):
-        try:
-            with self.server.sessions() as session:
-                self._json(HTTPStatus.OK, touches(session, self.server.match_id))
-        except ValueError as error:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
-
-
-def serve_jerseys(match_id: UUID, port: int, detections: list[Path]) -> int:
-    """Serve the jersey-number page on this computer only until Ctrl+C."""
-    from sqlalchemy import create_engine
-
-    from volleyanalytics.db import database_url
-
-    engine = create_engine(database_url(), connect_args={"connect_timeout": 5})
-    sessions = sessionmaker(engine)
-    try:
-        with sessions() as session:
-            _followed(session, match_id)
-            video = match_video(session, match_id)
-            boxes = player_boxes(session, match_id, detections)
-        server = JerseyServer(("127.0.0.1", port), sessions, match_id, video, boxes)
-        print(
-            f"Jersey numbers: http://127.0.0.1:{port} (Ctrl+C to stop);"
-            f" {len(boxes)} touches have a player box",
-            flush=True,
-        )
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            server.server_close()
-    finally:
-        engine.dispose()
-    return 0

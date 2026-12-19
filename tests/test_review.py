@@ -1,17 +1,11 @@
 """Point review: decisions stored on the followed team's touches, and the local page."""
 
-import json
-import threading
-import urllib.error
-import urllib.request
-
 import pytest
 from sqlalchemy import select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
 from volleyanalytics.models import Match, Rally, Team, Touch
 from volleyanalytics.review import (
-    ReviewServer,
     check_calls,
     decide,
     options,
@@ -200,49 +194,3 @@ def test_fresh_records_are_checked_against_the_reviewed_calls(database):
         assert check_calls(session, match.id, records | {"rallies": far})["compared"] == 1
         with pytest.raises(ValueError, match="--team"):
             check_calls(session, match.id, records | {"team": "home"})
-
-
-@pytest.mark.integration
-def test_review_page_serves_rallies_video_ranges_and_decisions(database, tmp_path):
-    with Session(database) as session, session.begin():
-        match = _followed_match(session)
-        rally = _model_rally(session, match, 1, "away", "away", [("attack", "kill", 25)])
-        match_id, rally_id = match.id, rally.id
-    video = tmp_path / "match.mp4"
-    video.write_bytes(bytes(range(256)) * 4)
-    server = ReviewServer(("127.0.0.1", 0), sessionmaker(database), match_id, video)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    base = f"http://127.0.0.1:{server.server_address[1]}"
-    try:
-        with urllib.request.urlopen(base + "/") as response:
-            assert b"Point review" in response.read()
-        with urllib.request.urlopen(base + "/api/rallies") as response:
-            assert json.load(response)["rallies"][0]["model_call"] == "kill"
-
-        part = urllib.request.Request(base + "/video", headers={"Range": "bytes=10-19"})
-        with urllib.request.urlopen(part) as response:
-            assert response.status == 206
-            assert response.headers["Content-Range"] == "bytes 10-19/1024"
-            assert response.read() == bytes(range(10, 20))
-
-        body = json.dumps({"rally_id": str(rally_id), "decision": "block"}).encode()
-        plain = urllib.request.Request(base + "/api/decide", data=body)  # not JSON
-        with pytest.raises(urllib.error.HTTPError) as refused:
-            urllib.request.urlopen(plain)
-        assert refused.value.code == 404
-        sent = urllib.request.Request(
-            base + "/api/decide", data=body, headers={"Content-Type": "application/json"}
-        )
-        with urllib.request.urlopen(sent) as response:
-            assert json.load(response)["rallies"][0]["call"] == "block"
-        wrong = json.dumps({"rally_id": str(rally_id), "decision": "their_play"}).encode()
-        bad = urllib.request.Request(
-            base + "/api/decide", data=wrong, headers={"Content-Type": "application/json"}
-        )
-        with pytest.raises(urllib.error.HTTPError) as rejected:
-            urllib.request.urlopen(bad)
-        assert rejected.value.code == 400
-    finally:
-        server.shutdown()
-        server.server_close()

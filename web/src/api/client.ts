@@ -54,4 +54,11 @@ export const api = {
   boxScore: (id: string, reviewedOnly: boolean) =>
     request<Schemas["BoxScore"]>(`${match(id)}/boxscore?reviewed_only=${reviewedOnly}`),
   videoUrl: (id: string) => `${match(id)}/video`,
+  rallies: (id: string) => request<Schemas["RallyList"]>(`${match(id)}/rallies`),
+  decide: (id: string, rallyId: string, decision: string | null) =>
+    request<Schemas["RallyList"]>(
+      `${match(id)}/rallies/${encodeURIComponent(rallyId)}/decision`,
+      "PUT",
+      { decision } satisfies Schemas["Decision"],
+    ),
 };

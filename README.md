@@ -282,7 +282,12 @@ The interface (http://127.0.0.1:8000 while `app` runs; build it first, see
 the sets with durations and the scores at 8, 16 and 21, a DataVolley-style line per
 player with team totals, and how each team won its points. Figures that still contain
 unreviewed model records are marked as estimates; a switch counts reviewed records only,
-and the box score downloads as CSV.
+and the box score downloads as CSV. The Point review tab does what the `review` page does,
+with the same keys (a number or Enter decides, N and P move, Space, R, W and the arrows
+drive the video), and adds: U undoes the last decision, Backspace clears a review, L
+loops the clip, the list filters to the rallies still to review or those changed from the
+model's call, the model's suggestion is marked apart from the reviewed call, and a table
+shows what the model mistook for what. The address keeps the open rally across reloads.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics app --detections outputs/match/near-v1.json outputs/match/far-v1.json

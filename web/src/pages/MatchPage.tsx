@@ -6,7 +6,10 @@ import { api } from "../api/client";
 import { formatDate, setsWon } from "../lib/volley";
 
 // Each tab is a page under the match's address; the box score is the match's own page.
-const TABS = [{ value: "boxscore", path: "", label: "Box score" }];
+const TABS = [
+  { value: "boxscore", path: "", label: "Box score" },
+  { value: "review", path: "review", label: "Point review" },
+];
 
 /** A match's header and its tabs; the open tab's page shows below. */
 export function MatchPage() {
@@ -17,6 +20,8 @@ export function MatchPage() {
   const base = `/matches/${matchId}`;
   const path = location.pathname.slice(base.length).replace(/^\//, "").split("/")[0] ?? "";
   const current = TABS.find((tab) => tab.path === path)?.value ?? null;
+  // The review screens need the height for the video.
+  const compact = current !== null && current !== "boxscore";
 
   if (match.isError) {
     return (
@@ -34,23 +39,23 @@ export function MatchPage() {
     : [];
   return (
     <Container size="xl">
-      <Breadcrumbs my="sm">
+      <Breadcrumbs my={compact ? 4 : "sm"}>
         <Anchor component={Link} to="/">
           Matches
         </Anchor>
         <Text>{data ? `${data.home_team} – ${data.away_team}` : "…"}</Text>
       </Breadcrumbs>
       {data && won ? (
-        <Group justify="space-between" align="flex-end" mb="md">
+        <Group justify="space-between" align="flex-end" mb={compact ? "xs" : "md"}>
           <div>
-            <Title order={1}>
+            <Title order={1} size={compact ? "h3" : undefined}>
               {data.home_team} – {data.away_team}
             </Title>
-            {details.length > 0 && <Text c="dimmed">{details.join(" · ")}</Text>}
+            {details.length > 0 && !compact && <Text c="dimmed">{details.join(" · ")}</Text>}
           </div>
           <Group gap="sm">
             {data.followed_side && (
-              <Badge variant="light" size="lg">
+              <Badge variant="light" size={compact ? "md" : "lg"}>
                 Follows {data.followed_side === "home" ? data.home_team : data.away_team}
               </Badge>
             )}
@@ -68,7 +73,7 @@ export function MatchPage() {
           const tab = TABS.find((candidate) => candidate.value === value);
           if (tab) navigate(tab.path ? `${base}/${tab.path}` : base);
         }}
-        mb="md"
+        mb={compact ? "sm" : "md"}
       >
         <Tabs.List>
           {TABS.map((tab) => (

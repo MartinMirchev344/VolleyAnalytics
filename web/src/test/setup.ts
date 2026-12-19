@@ -24,6 +24,10 @@ if (typeof window !== "undefined") {
     }),
   });
   window.HTMLElement.prototype.scrollIntoView = () => {};
+  // jsdom has no media playback.
+  window.HTMLMediaElement.prototype.play = () => Promise.resolve();
+  window.HTMLMediaElement.prototype.pause = () => {};
+  window.HTMLMediaElement.prototype.load = () => {};
   class NoResizeObserver {
     observe() {}
     unobserve() {}

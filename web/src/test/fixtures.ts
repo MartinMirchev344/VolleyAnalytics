@@ -65,3 +65,56 @@ export const boxScore: Schemas["BoxScore"] = {
   ],
   team_totals: { home: line(0, 1), away: line(6, 15) },
 };
+
+const rally = (
+  number: number,
+  fields: Partial<Schemas["RallyEntry"]> = {},
+): Schemas["RallyEntry"] => ({
+  id: `00000000-0000-4000-8000-0000000000${String(number).padStart(2, "0")}`,
+  set: 1,
+  number,
+  score: { home: number - 1, away: 1 },
+  serving_side: "away",
+  winning_side: "away",
+  start_sec: 20 * number,
+  end_sec: 20 * number + 10,
+  clip_start_sec: 20 * number + 6,
+  options: ["ace", "kill", "block", "their_error"],
+  model_call: "kill",
+  call: null,
+  reviewed: false,
+  ...fields,
+});
+
+export const rallyList: Schemas["RallyList"] = {
+  match_id: MATCH_ID,
+  teams: { home: "Pirin Razlog", away: "Metalurg Pernik" },
+  followed_side: "away",
+  rallies: [
+    rally(1, { reviewed: true, call: "kill" }),
+    rally(2, {
+      winning_side: "home",
+      options: ["serve_error", "attack_error", "blocked", "other_error", "their_play"],
+      model_call: "attack_error",
+    }),
+    rally(3),
+  ],
+  agreement: { reviewed: 1, total: 3, agreed: 1, model_call_to_reviewed_call: { kill: { kill: 1 } } },
+};
+
+/** The rally list after deciding `rallyId` as `call` (null: not reviewed). */
+export function withDecision(list: Schemas["RallyList"], rallyId: string, call: string | null) {
+  const rallies = list.rallies.map((entry) =>
+    entry.id === rallyId ? { ...entry, call, reviewed: call !== null } : entry,
+  );
+  const reviewed = rallies.filter((entry) => entry.reviewed);
+  return {
+    ...list,
+    rallies,
+    agreement: {
+      ...list.agreement,
+      reviewed: reviewed.length,
+      agreed: reviewed.filter((entry) => entry.call === entry.model_call).length,
+    },
+  };
+}

@@ -30,10 +30,26 @@ def test_migration_roundtrip_and_persistence(monkeypatch):
             command.upgrade(config, "head")
             assert (
                 connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0007_touch_checked"
+                == "0008_organizations"
             )
             # The ORM models and the migrations must describe the same schema.
             assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
+            other = "00000000-0000-0000-0000-000000000002"
+            connection.execute(text(f"INSERT INTO organizations VALUES ('{other}', 'Other')"))
+            with pytest.raises(RuntimeError, match="Other organizations exist"):
+                command.downgrade(config, "0007_touch_checked")
+            connection.execute(text(f"DELETE FROM organizations WHERE id = '{other}'"))
+            command.downgrade(config, "0007_touch_checked")
+            assert connection.scalar(text("SELECT to_regclass('organizations')")) is None
+            assert "organization_id" not in {
+                row[0]
+                for row in connection.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = current_schema() AND table_name = 'teams'"
+                    )
+                )
+            }
             command.downgrade(config, "0004_point_review")
             assert {"model_skill", "checked_grade", "checked_at"}.isdisjoint(
                 {
@@ -76,9 +92,44 @@ def test_migration_roundtrip_and_persistence(monkeypatch):
         with engine.connect() as connection:
             assert (
                 connection.scalar(text(f'SELECT version_num FROM "{schema}".alembic_version'))
-                == "0007_touch_checked"
+                == "0008_organizations"
             )
     finally:
         with engine.begin() as connection:
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         engine.dispose()
+
+
+@pytest.mark.integration
+def test_records_of_two_organizations_cannot_be_linked(database):
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import Session
+
+    from volleyanalytics.models import LOCAL_ORGANIZATION_ID, Match, Organization, Team
+
+    with Session(database) as session, session.begin():
+        other = Organization(name="Other club")
+        session.add(other)
+        session.flush()
+        ours, theirs = Team(name="Same name"), Team(name="Same name", organization_id=other.id)
+        session.add_all([ours, theirs])
+        session.flush()  # the same team name is fine in two organizations
+        assert ours.organization_id == LOCAL_ORGANIZATION_ID
+        other_id, ours_id, theirs_id = other.id, ours.id, theirs.id
+    with Session(database) as session, pytest.raises(IntegrityError):
+        with session.begin():
+            spare = Team(name="Visitors", organization_id=other_id)
+            session.add(spare)
+            session.flush()
+            # A local match cannot use another club's team.
+            session.add(Match(home_team_id=ours_id, away_team_id=spare.id))
+    with Session(database) as session, pytest.raises(IntegrityError):
+        with session.begin():
+            session.add(Team(name="Same name", organization_id=other_id))
+    with Session(database) as session, session.begin():
+        spare = Team(name="Visitors", organization_id=other_id)
+        session.add(spare)
+        session.flush()
+        session.add(
+            Match(home_team_id=theirs_id, away_team_id=spare.id, organization_id=other_id)
+        )

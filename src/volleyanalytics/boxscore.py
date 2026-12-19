@@ -531,6 +531,7 @@ def import_box_score(
     away_team: str,
     competition: str | None,
     replace_match: UUID | None = None,
+    organization_id: UUID | None = None,
 ) -> dict:
     """Store a new match with the model's rallies and touches (all unreviewed).
 
@@ -539,12 +540,18 @@ def import_box_score(
     is refused if any of its rallies or touches was reviewed or entered by a person,
     since those must never be lost to a rerun.
     """
-    from volleyanalytics.models import Match, Team
+    from volleyanalytics.models import LOCAL_ORGANIZATION_ID, Match, Team
+
+    owner = organization_id or LOCAL_ORGANIZATION_ID
+    if replace_match is not None:
+        replaced = session.get(Match, replace_match)
+        if replaced is not None:
+            owner = replaced.organization_id
 
     def team(name: str) -> Team:
-        found = session.scalar(select(Team).where(Team.name == name))
+        found = session.scalar(select(Team).where(Team.organization_id == owner, Team.name == name))
         if found is None:
-            found = Team(name=name)
+            found = Team(name=name, organization_id=owner)
             session.add(found)
             session.flush()
         return found
@@ -556,7 +563,7 @@ def import_box_score(
     }
     if replace_match is not None:
         return _replace_match_records(session, records, replace_match, fields, competition)
-    match = Match(**fields, competition=competition)
+    match = Match(**fields, competition=competition, organization_id=owner)
     session.add(match)
     session.flush()
     return _store_records(session, records, match)
@@ -602,7 +609,12 @@ def _replace_match_records(
 def _store_records(session: Session, records: dict, match) -> dict:
     from volleyanalytics.models import Rally, Touch, Video
 
-    video = session.scalar(select(Video).where(Video.sha256 == records["video_sha256"]))
+    video = session.scalar(
+        select(Video).where(
+            Video.organization_id == match.organization_id,
+            Video.sha256 == records["video_sha256"],
+        )
+    )
     if video is not None:
         if video.match_id not in (None, match.id):
             raise ValueError("The video already belongs to another match.")

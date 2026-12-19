@@ -43,7 +43,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from volleyanalytics.boxscore import NEUTRAL
-from volleyanalytics.models import MatchRoster, Player, Rally, SetLineup, Touch, Video
+from volleyanalytics.models import Match, MatchRoster, Player, Rally, SetLineup, Touch, Video
 from volleyanalytics.review import (
     LOSING,
     SCORING,
@@ -99,7 +99,8 @@ def assign(session: Session, match_id: UUID, touch_id: UUID, number: int | None)
     else:
         entry = _entry(session, match_id, followed, _jersey(number))
         if entry is None:
-            player = Player(display_name=placeholder(number))
+            owner = session.get(Match, match_id).organization_id
+            player = Player(display_name=placeholder(number), organization_id=owner)
             session.add(player)
             session.flush()
             entry = MatchRoster(

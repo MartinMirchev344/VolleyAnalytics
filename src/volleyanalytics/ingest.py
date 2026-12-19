@@ -1,11 +1,12 @@
 """Register source videos that already sit inside the storage root."""
 
 from pathlib import Path
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from volleyanalytics.models import Video
+from volleyanalytics.models import LOCAL_ORGANIZATION_ID, Video
 from volleyanalytics.storage import LocalStorage
 from volleyanalytics.video import inspect_video
 
@@ -26,14 +27,22 @@ def _summary(video: Video, already_registered: bool) -> dict:
     }
 
 
-def import_video(session: Session, storage: LocalStorage, file: Path) -> dict:
-    """Register a video in place. Re-importing identical content returns the existing row.
+def import_video(
+    session: Session,
+    storage: LocalStorage,
+    file: Path,
+    organization_id: UUID = LOCAL_ORGANIZATION_ID,
+) -> dict:
+    """Register a video in place for an organization. Re-importing identical content
+    returns the existing row.
 
     The caller owns the transaction, so a failed import leaves no partial record.
     """
     key = storage.key_for(file)  # Fail fast before hashing a large file outside the root.
     info = inspect_video(storage.path(key))
-    existing = session.scalars(select(Video).where(Video.sha256 == info.sha256)).one_or_none()
+    existing = session.scalars(
+        select(Video).where(Video.organization_id == organization_id, Video.sha256 == info.sha256)
+    ).one_or_none()
     if existing is not None:
         if existing.storage_key != key:
             raise ValueError(
@@ -46,6 +55,7 @@ def import_video(session: Session, storage: LocalStorage, file: Path) -> dict:
             "import. Give the new recording its own filename."
         )
     video = Video(
+        organization_id=organization_id,
         original_filename=info.filename,
         storage_key=key,
         sha256=info.sha256,

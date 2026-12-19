@@ -21,9 +21,11 @@ stand in for PostgreSQL tests.
 | `0005_touch_check` | touches | `model_skill`: the model's own skill, kept when a person corrected it |
 | `0006_checked_grade` | touches | `checked_grade`: a grade a person gave a touch that did not decide the point |
 | `0007_touch_checked` | touches | `checked_at`: when a person checked the touch on the jersey page |
+| `0008_organizations` | organizations | A club account. Every team, player, match and video belongs to one; existing records went into "Local", which the CLI uses. Team names and video hashes are unique within an organization |
 
 Composite foreign keys guarantee that a touch's rally and player belong to the same match,
-and that the player's side matches the touch's side. Allowed grades per skill:
+and that the player's side matches the touch's side. Others keep a match's teams and a video's match in the
+match's own organization. Allowed grades per skill:
 
 | Skill | Grades |
 |---|---|

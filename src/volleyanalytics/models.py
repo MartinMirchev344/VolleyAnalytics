@@ -67,11 +67,35 @@ def _review_status() -> Mapped[str]:
     return mapped_column(String(16), default="unreviewed", server_default="unreviewed")
 
 
-class Team(Base):
-    __tablename__ = "teams"
+# Records made on this computer (the CLI) belong to the local organization.
+LOCAL_ORGANIZATION_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+
+
+def _organization_id() -> Mapped[uuid.UUID]:
+    return mapped_column(ForeignKey("organizations.id"), index=True, default=LOCAL_ORGANIZATION_ID)
+
+
+class Organization(Base):
+    """A club account. Each team, player, match and video belongs to exactly one."""
+
+    __tablename__ = "organizations"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    name: Mapped[str] = mapped_column(String(200), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = _created_at()
+
+
+class Team(Base):
+    __tablename__ = "teams"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "name", name="uq_teams_organization_name"),
+        # Target for the matches' foreign keys, which keep a match's teams in its organization.
+        UniqueConstraint("id", "organization_id", name="uq_teams_identity"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = _organization_id()
+    name: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = _created_at()
 
 
@@ -81,6 +105,7 @@ class Player(Base):
     __tablename__ = "players"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = _organization_id()
     display_name: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = _created_at()
 
@@ -94,11 +119,23 @@ class Match(Base):
             "followed_side IS NULL OR followed_side IN ('home', 'away')",
             name="valid_followed_side",
         ),
+        ForeignKeyConstraint(
+            ["home_team_id", "organization_id"],
+            ["teams.id", "teams.organization_id"],
+            name="fk_matches_home_team_id_teams",
+        ),
+        ForeignKeyConstraint(
+            ["away_team_id", "organization_id"],
+            ["teams.id", "teams.organization_id"],
+            name="fk_matches_away_team_id_teams",
+        ),
+        UniqueConstraint("id", "organization_id", name="uq_matches_identity"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    home_team_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("teams.id"))
-    away_team_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("teams.id"))
+    organization_id: Mapped[uuid.UUID] = _organization_id()
+    home_team_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    away_team_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     competition: Mapped[str | None] = mapped_column(String(200))
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     venue: Mapped[str | None] = mapped_column(String(200))
@@ -122,13 +159,20 @@ class Video(Base):
         CheckConstraint("fps > 0", name="positive_fps"),
         CheckConstraint("frame_count > 0", name="positive_frame_count"),
         CheckConstraint("duration_sec > 0", name="positive_duration"),
+        ForeignKeyConstraint(
+            ["match_id", "organization_id"],
+            ["matches.id", "matches.organization_id"],
+            name="fk_videos_match_id_matches",
+        ),
+        UniqueConstraint("organization_id", "sha256", name="uq_videos_organization_sha256"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    match_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("matches.id"), index=True)
+    organization_id: Mapped[uuid.UUID] = _organization_id()
+    match_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, index=True)
     original_filename: Mapped[str] = mapped_column(String(255))
     storage_key: Mapped[str] = mapped_column(String(1024), unique=True)
-    sha256: Mapped[str] = mapped_column(String(64), unique=True)
+    sha256: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     width: Mapped[int] = mapped_column(Integer)
     height: Mapped[int] = mapped_column(Integer)

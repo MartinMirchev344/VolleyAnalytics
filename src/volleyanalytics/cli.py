@@ -364,7 +364,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     schema.add_argument("--output", type=Path, default=Path("web/src/api/openapi.json"))
     review = commands.add_parser(
-        "review", help="Review how each point was won, on a local page (this computer only)"
+        "review", help="Open the app's point review for a match (this computer only)"
     )
     review.add_argument("--match-id", type=UUID, required=True)
     review.add_argument("--port", type=int, default=8765)
@@ -375,7 +375,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     jerseys = commands.add_parser(
         "jerseys",
-        help="Give the followed team's touches jersey numbers, on a local page (this computer)",
+        help="Open the app's touch checking for a match: jersey numbers, skills (this computer)",
     )
     jerseys.add_argument("--match-id", type=UUID, required=True)
     jerseys.add_argument("--port", type=int, default=8766)
@@ -713,24 +713,28 @@ def main(argv: list[str] | None = None) -> int:
             text = json.dumps(openapi_schema(), indent=2, ensure_ascii=False) + "\n"
             args.output.write_text(text, encoding="utf-8")
             result = {"written": str(args.output)}
-        elif args.command == "review":
-            from volleyanalytics.review import rallies, serve_review
-
-            if not args.summary:
-                return serve_review(args.match_id, args.port)
+        elif args.command in ("review", "jerseys"):
             from volleyanalytics.db import session_scope
 
             with session_scope() as session:
-                result = rallies(session, args.match_id)["agreement"]
-        elif args.command == "jerseys":
-            from volleyanalytics.jerseys import checks, serve_jerseys
+                if args.command == "review" and args.summary:
+                    from volleyanalytics.review import rallies
 
+                    result = rallies(session, args.match_id)["agreement"]
+                elif args.summary:
+                    from volleyanalytics.jerseys import checks
+
+                    result = checks(session, args.match_id)
+                else:
+                    from volleyanalytics.api.app import screen_path
+
+                    screen = "review" if args.command == "review" else "touches"
+                    path = screen_path(session, args.match_id, screen)
             if not args.summary:
-                return serve_jerseys(args.match_id, args.port, args.detections)
-            from volleyanalytics.db import session_scope
+                # The app's screen for this match: Point review or Touch checking.
+                from volleyanalytics.api.app import serve
 
-            with session_scope() as session:
-                result = checks(session, args.match_id)
+                return serve(args.port, None, getattr(args, "detections", ()), path)
         elif args.command == "render-rally":
             from volleyanalytics.ball import BallSettings
             from volleyanalytics.db import session_scope

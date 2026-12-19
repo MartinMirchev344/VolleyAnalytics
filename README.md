@@ -14,9 +14,9 @@ pipeline follows Metalurg Pernik.
 - **Box score:** the pipeline reads the hall scoreboard and detects actions on both halves
   of the court and the ball. From these it builds an AI box score in PostgreSQL
   (`match-detect`, `match-import`, `stats`).
-- **Point review:** a person checks how each point was won on a local page (`review`).
+- **Point review:** a person checks how each point was won in the web app (`review`).
   All 128 points of the match are reviewed.
-- **Touch check and jersey numbers:** on a local page (`jerseys`) a person rejects touches
+- **Touch check and jersey numbers:** in the web app (`jerseys`) a person rejects touches
   that were none of the followed team's, corrects wrong skills, and gives each touch its
   player's number, so `stats` has per-player rows.
 - **Rally render:** `render-rally` shows one rally with tracked players, the ball path,
@@ -269,10 +269,10 @@ shows another's matches; until sign-in exists that is always the local organizat
 which the CLI also uses. It lists the matches with their set scores and serves each
 match's details, box score (`?reviewed_only=true` for reviewed records only), rallies
 with the model's and the reviewed calls, and video (with byte ranges, so the player can
-seek). It stores point review decisions and touch checks through the same code as the
-`review` and `jerseys` pages: a jersey number, a rejected touch, a corrected skill or
-grade, an added or removed touch, a checked set, a player's name, number or libero flag;
-and corrected match details and team names. With
+seek). It stores point review decisions and touch checks (see `review` and `jerseys`
+below): a jersey number, a rejected touch, a corrected skill or grade, an added or
+removed touch, a checked set, a player's name, number or libero flag; and corrected match
+details and team names. With
 `--detections`, it boxes each touch's player from saved action detections, using only
 the files made from that match's video. FastAPI describes the API at `/docs` while the
 app runs. Requests for any other host name than this computer's are refused, and changes
@@ -283,13 +283,13 @@ The interface (http://127.0.0.1:8000 while `app` runs; build it first, see
 the sets with durations and the scores at 8, 16 and 21, a DataVolley-style line per
 player with team totals, and how each team won its points. Figures that still contain
 unreviewed model records are marked as estimates; a switch counts reviewed records only,
-and the box score downloads as CSV. The Point review tab does what the `review` page does,
-with the same keys (a number or Enter decides, N and P move, Space, R, W and the arrows
-drive the video), and adds: U undoes the last decision, Backspace clears a review, L
-loops the clip, the list filters to the rallies still to review or those changed from the
-model's call, the model's suggestion is marked apart from the reviewed call, and a table
-shows what the model mistook for what. The address keeps the open rally across reloads.
-The Touch checking tab does what the `jerseys` page does, with the same keys: each touch's
+and the box score downloads as CSV. The Point review tab (see `review` below) works from
+the keyboard: a number or Enter decides, N and P move, Space, R, W and the arrows drive
+the video, U undoes the last decision, Backspace clears a review and L loops the clip.
+The list filters to the rallies still to review or those changed from the model's call,
+the model's suggestion is marked apart from the reviewed call, and a table shows what the
+model mistook for what. The address keeps the open rally across reloads.
+The Touch checking tab (see `jerseys` below) works from the keyboard too: each touch's
 clip stops on its frame with the player's box drawn over the video (when `app` has
 `--detections`) and zoomed beside it, a click zooms anywhere else, the jersey number is
 typed straight away, and skills, grades, rejected or added touches, checked sets, names and
@@ -303,15 +303,16 @@ and jersey numbers (a new number keeps the player's touches).
 .\.venv\Scripts\python.exe -m volleyanalytics app --detections outputs/match/near-v1.json outputs/match/far-v1.json
 ```
 
-`review` checks how each point was won, for a match that follows one team, on a local
-page that only this computer can open. For each rally it plays the end of the rally
+`review` checks how each point was won, for a match that follows one team: it starts the
+app on this computer (port 8765) and prints the address of the match's Point review. For
+each rally it plays the end of the rally
 (from 2 s before the followed team's last touch the model saw to the score change) and
 shows the model's call; the reviewer confirms it (Enter) or picks another with a number
 key: for a point won, ace, kill, block point or opponent error; for a point lost, the
 team's serve, reception or attack error, a blocked attack, another error, or the
 opponent's play. The decision is stored on the team's touches (a changed model touch
 keeps its own grade in `model_grade`; a touch the model missed is added with source
-`human`), so `stats --reviewed-only` gives the reviewed box score. The page counts how
+`human`), so `stats --reviewed-only` gives the reviewed box score. The screen counts how
 often the model called the point right; `--summary` prints that, with the mix-ups.
 To measure a change to the models or rules against those reviews, run `match-import`
 with `--check-match <match-uuid>` (and the `--team` the match follows): it stores
@@ -323,8 +324,9 @@ nothing and prints how often the fresh calls agree with the reviewed ones, per s
 .\.venv\Scripts\python.exe -m volleyanalytics review --match-id <match-uuid> --summary
 ```
 
-`jerseys` names the followed team's players, touch by touch, on a local page that only
-this computer can open. It plays each touch from 1.5 s before it and stops on it. With
+`jerseys` names the followed team's players, touch by touch: it starts the app on this
+computer (port 8766, with any `--detections`) and prints the address of the match's Touch
+checking. It plays each touch from 1.5 s before it and stops on it. With
 `--detections` (the saved `match-detect` files) it boxes the player the model saw doing
 the touch and zooms in on them; for any touch, a click on the video zooms there. The
 reviewer types the jersey number and presses Enter. A number becomes the match's roster
@@ -337,7 +339,7 @@ often in that set. Enter takes the suggestion. A serve known only from the score
 plays from 5 s to 20 s after the score last changed. A touch added in point review plays
 the end of the rally.
 
-The same page corrects the touches the model saw. X rejects a touch that was none of the
+The same screen corrects the touches the model saw. X rejects a touch that was none of the
 team's ball contacts: nobody touched the ball (a block without contact, a player standing
 still), it was the other team, or it is listed twice (a serve already known from the
 scoreboard, seen as an attack). A rejected touch stays stored for measuring the model and
@@ -351,12 +353,12 @@ added at the moment the video shows, with its skill, in time order; X removes on
 by mistake. A reviewed rally keeps its reviewed call, because the decision is applied
 again after each change, and a touch point review added keeps its jersey number. Point
 review counts the model's call as the model made it, with rejected touches and model
-skills. A touch changed on the page counts as reviewed in `stats`; so does every touch of
+skills. A touch changed there counts as reviewed in `stats`; so does every touch of
 a set ticked "checked" in the list, including those left as they were. A rerun of
 `match-import --replace-match` refuses a match with corrected skills, grades, jersey
 numbers or checked touches.
 
-`--summary` prints how the model's touches fared in those checks, and starts no page:
+`--summary` prints how the model's touches fared in those checks, and starts nothing:
 per skill and per set, the share that were real touches of the team and the share with
 the right skill, what the wrong skills should have been, how many of the team's serves
 the model found, and how many of the touches that decided a point it saw and graded
@@ -374,7 +376,7 @@ the model missed), so they are where its misses are counted.
 model. A detector learns from every box in a frame and takes an action left without one
 for nothing happening, and the checks cover only the followed team, so a person labels
 each frame in full in Label Studio, from a pre-filled start. **Frames:** an image at each
-touch of the followed team that the model detected or that was added on the jersey page,
+touch of the followed team that the model detected or that was added in touch checking,
 with the action model's boxes on it (one per player). A kept touch's box carries its
 checked skill (reception, dig and freeball as `defense`, attack as `spike`); a rejected
 touch's box stays, flagged in the task, since a block jump that missed the ball is still
@@ -475,8 +477,8 @@ four kinds:
   the 66 touches of the followed team that decided a point, and 21 of its 48 deciding
   attacks.
 - **No player identity.** Track IDs are anonymous, switch after occlusion or re-entry,
-  and are not jersey numbers. Per-player rows come only from numbers a person gives on
-  the `jerseys` page. Suggestions there follow the serving order and the usual setter,
+  and are not jersey numbers. Per-player rows come only from numbers a person gives in
+  touch checking. Suggestions there follow the serving order and the usual setter,
   and they do not see substitutions.
 - **Court filter.** Calibration does not make footpoints exact, and a person inside the
   playable area is not always a player. A camera move needs a new calibration (this

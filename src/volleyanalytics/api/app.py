@@ -7,10 +7,12 @@ a web page elsewhere cannot reach the API through a domain that points here.
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from volleyanalytics.api import matches, rallies, touches
@@ -105,11 +107,26 @@ def openapi_schema() -> dict:
     return create_app(engine=create_engine("postgresql+psycopg://")).openapi()
 
 
-def serve(port: int, ui_dir: Path | None = None, detections: Sequence[Path] = ()) -> int:
-    """Serve the app on this computer only until Ctrl+C."""
+SCREENS = {"review": "review", "touches": "touches"}
+
+
+def screen_path(session: Session, match_id: UUID, screen: str) -> str:
+    """The address of a match's review screen, once the match can be reviewed there."""
+    from volleyanalytics.review import _followed
+
+    _followed(session, match_id)  # the match exists and follows one team
+    return f"/matches/{match_id}/{SCREENS[screen]}"
+
+
+def serve(
+    port: int, ui_dir: Path | None = None, detections: Sequence[Path] = (), path: str = ""
+) -> int:
+    """Serve the app on this computer only until Ctrl+C; print the address of `path`."""
     import uvicorn
 
     app = create_app(ui_dir=ui_dir, detections=detections)
-    print(f"VolleyAnalytics: http://127.0.0.1:{port} (Ctrl+C to stop)", flush=True)
+    if not ((ui_dir or UI_DIR) / "index.html").is_file():
+        print("The interface is not built yet: run `npm run build` in web/.", flush=True)
+    print(f"VolleyAnalytics: http://127.0.0.1:{port}{path} (Ctrl+C to stop)", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
     return 0

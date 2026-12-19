@@ -99,6 +99,12 @@ def _serve_interface(app: FastAPI, folder: Path) -> None:
         return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
 
+def openapi_schema() -> dict:
+    """The API description (the interface's types are generated from it), built without
+    connecting to a database."""
+    return create_app(engine=create_engine("postgresql+psycopg://")).openapi()
+
+
 def serve(port: int, ui_dir: Path | None = None, detections: Sequence[Path] = ()) -> int:
     """Serve the app on this computer only until Ctrl+C."""
     import uvicorn

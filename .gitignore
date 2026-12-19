@@ -57,3 +57,8 @@ wandb/
 Thumbs.db
 Desktop.ini
 *.log
+
+# Web interface dependencies and test reports
+node_modules/
+test-results/
+playwright-report/

@@ -89,6 +89,45 @@ Use `docker compose stop postgres` for Compose. Keep persistent volumes/cluster 
 unless deliberately retiring the database. `.env.example` contains placeholders,
 not the credentials used by the local instance.
 
+## Web interface (Node.js)
+
+The interface in `web/` is React with TypeScript, built by Vite. Node.js 26.15.1 LTS
+runs from ignored `.tools/node/` (the Windows x64 zip from nodejs.org, its SHA256
+checked against the release's `SHASUMS256.txt`), with no global install. Put it on the
+PATH of the current shell only, then install the packages and build once:
+
+```powershell
+$env:Path = "$PWD\.tools\node\node-v26.15.1-win-x64;$env:Path"
+cd web
+npm ci
+npm run build
+cd ..
+.\.venv\Scripts\python.exe -m volleyanalytics app
+```
+
+`app` serves the built interface from `web/dist` with the API. While changing the
+interface, run `npm run dev` in `web/` as well and open http://127.0.0.1:5173: it
+reloads on every save and passes `/api` to the app on port 8000.
+
+The interface's TypeScript types come from the API. After changing a response shape,
+regenerate them; a Python test and a Vitest test fail while they are out of date:
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics api-schema
+cd web; npm run api-types; cd ..
+```
+
+Checks, from `web/` with Node on the PATH. The end-to-end tests drive the installed
+Microsoft Edge against the real app on a freshly seeded schema in the test database, so
+load `.env` first as above:
+
+```powershell
+npm run typecheck
+npm run lint
+npm test
+npm run e2e
+```
+
 ## Labelling (Label Studio)
 
 Label Studio Community 1.23.2 (Apache-2.0) runs in its own environment so its

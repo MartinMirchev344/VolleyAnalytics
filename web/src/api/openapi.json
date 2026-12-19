@@ -1,0 +1,2440 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "VolleyAnalytics",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_api_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/matches": {
+      "get": {
+        "tags": [
+          "matches"
+        ],
+        "summary": "List Matches",
+        "operationId": "list_matches_api_matches_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MatchSummary"
+                  },
+                  "type": "array",
+                  "title": "Response List Matches Api Matches Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/matches/{match_id}": {
+      "get": {
+        "tags": [
+          "matches"
+        ],
+        "summary": "Get Match",
+        "operationId": "get_match_api_matches__match_id__get",
+        "parameters": [
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/matches/{match_id}/boxscore": {
+      "get": {
+        "tags": [
+          "matches"
+        ],
+        "summary": "Get Box Score",
+        "operationId": "get_box_score_api_matches__match_id__boxscore_get",
+        "parameters": [
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          },
+          {
+            "name": "reviewed_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Reviewed Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoxScore"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/matches/{match_id}/video": {
+      "get": {
+        "tags": [
+          "matches"
+        ],
+        "summary": "Get Video",
+        "description": "The match video. Byte ranges are honoured, so the player can seek.",
+        "operationId": "get_video_api_matches__match_id__video_get",
+        "parameters": [
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/matches/{match_id}/rallies": {
+      "get": {
+        "tags": [
+          "point review"
+        ],
+        "summary": "List Rallies",
+        "description": "Every rally with its score, the clip to watch, the model's call and the review.",
+        "operationId": "list_rallies_api_matches__match_id__rallies_get",
+        "parameters": [
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RallyList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/matches/{match_id}/rallies/{rally_id}/decision": {
+      "put": {
+        "tags": [
+          "point review"
+        ],
+        "summary": "Set Decision",
+        "description": "Store how the point was won (stored on the followed team's touches); a null\ndecision restores what the model said and marks the rally unreviewed.",
+        "operationId": "set_decision_api_matches__match_id__rallies__rally_id__decision_put",
+        "parameters": [
+          {
+            "name": "rally_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rally Id"
+            }
+          },
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Decision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RallyList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/matches/{match_id}/touches": {
+      "get": {
+        "tags": [
+          "touch checking"
+        ],
+        "summary": "List Touches",
+        "description": "The followed team's touches in rally order, with clips, numbers and suggestions.",
+        "operationId": "list_touches_api_matches__match_id__touches_get",
+        "parameters": [
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TouchList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "touch checking"
+        ],
+        "summary": "Create Touch",
+        "description": "Add a touch of the followed team that the model missed.",
+        "operationId": "create_touch_api_matches__match_id__touches_post",
+        "parameters": [
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTouch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TouchList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/matches/{match_id}/touches/boxes": {
+      "get": {
+        "tags": [
+          "touch checking"
+        ],
+        "summary": "Touch Boxes",
+        "description": "Each touch's player box by frame, from the action detections the app was started\nwith (`app --detections`); files of other matches' videos are left out.",
+        "operationId": "touch_boxes_api_matches__match_id__touches_boxes_get",
+        "parameters": [
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/PlayerBoxes"
+                  },
+                  "title": "Response Touch Boxes Api Matches  Match Id  Touches Boxes Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/matches/{match_id}/touches/{touch_id}": {
+      "patch": {
+        "tags": [
+          "touch checking"
+        ],
+        "summary": "Change Touch",
+        "description": "Reject a touch the model saw or bring it back, correct its skill, or grade it.",
+        "operationId": "change_touch_api_matches__match_id__touches__touch_id__patch",
+        "parameters": [
+          {
+            "name": "touch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Touch Id"
+            }
+          },
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TouchChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TouchList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "touch checking"
+        ],
+        "summary": "Delete Touch",
+        "description": "Remove a touch a person added (the model's touches are rejected instead).",
+        "operationId": "delete_touch_api_matches__match_id__touches__touch_id__delete",
+        "parameters": [
+          {
+            "name": "touch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Touch Id"
+            }
+          },
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TouchList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/matches/{match_id}/touches/{touch_id}/jersey": {
+      "put": {
+        "tags": [
+          "touch checking"
+        ],
+        "summary": "Set Jersey",
+        "description": "Give the touch to the player wearing this number; null takes it away.",
+        "operationId": "set_jersey_api_matches__match_id__touches__touch_id__jersey_put",
+        "parameters": [
+          {
+            "name": "touch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Touch Id"
+            }
+          },
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JerseyChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TouchList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/matches/{match_id}/sets/{set_number}/checked": {
+      "put": {
+        "tags": [
+          "touch checking"
+        ],
+        "summary": "Set Checked",
+        "description": "Record that a person checked every touch of the set, or clear it.",
+        "operationId": "set_checked_api_matches__match_id__sets__set_number__checked_put",
+        "parameters": [
+          {
+            "name": "set_number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Set Number"
+            }
+          },
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCheck"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TouchList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/matches/{match_id}/roster/{jersey_number}": {
+      "patch": {
+        "tags": [
+          "touch checking"
+        ],
+        "summary": "Change Player",
+        "description": "Name the followed team's player wearing this number, or mark a libero.",
+        "operationId": "change_player_api_matches__match_id__roster__jersey_number__patch",
+        "parameters": [
+          {
+            "name": "jersey_number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Jersey Number"
+            }
+          },
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayerChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TouchList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Agreement": {
+        "properties": {
+          "reviewed": {
+            "type": "integer",
+            "title": "Reviewed"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "agreed": {
+            "type": "integer",
+            "title": "Agreed"
+          },
+          "model_call_to_reviewed_call": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Model Call To Reviewed Call"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reviewed",
+          "total",
+          "agreed",
+          "model_call_to_reviewed_call"
+        ],
+        "title": "Agreement"
+      },
+      "AttackLine": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "errors": {
+            "type": "integer",
+            "title": "Errors"
+          },
+          "blocked": {
+            "type": "integer",
+            "title": "Blocked"
+          },
+          "kills": {
+            "type": "integer",
+            "title": "Kills"
+          },
+          "kill_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kill Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "errors",
+          "blocked",
+          "kills",
+          "kill_pct"
+        ],
+        "title": "AttackLine"
+      },
+      "BlockLine": {
+        "properties": {
+          "points": {
+            "type": "integer",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "points"
+        ],
+        "title": "BlockLine"
+      },
+      "BoxScore": {
+        "properties": {
+          "match": {
+            "$ref": "#/components/schemas/BoxScoreMatch"
+          },
+          "reviewed_only": {
+            "type": "boolean",
+            "title": "Reviewed Only"
+          },
+          "records": {
+            "$ref": "#/components/schemas/RecordCounts"
+          },
+          "result": {
+            "$ref": "#/components/schemas/SetsWon"
+          },
+          "sets": {
+            "items": {
+              "$ref": "#/components/schemas/SetLine"
+            },
+            "type": "array",
+            "title": "Sets"
+          },
+          "points_won": {
+            "items": {
+              "$ref": "#/components/schemas/PointsWon"
+            },
+            "type": "array",
+            "title": "Points Won"
+          },
+          "players": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerLine"
+            },
+            "type": "array",
+            "title": "Players"
+          },
+          "team_totals": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SkillLine"
+            },
+            "propertyNames": {
+              "enum": [
+                "home",
+                "away"
+              ]
+            },
+            "type": "object",
+            "title": "Team Totals"
+          }
+        },
+        "type": "object",
+        "required": [
+          "match",
+          "reviewed_only",
+          "records",
+          "result",
+          "sets",
+          "points_won",
+          "players",
+          "team_totals"
+        ],
+        "title": "BoxScore"
+      },
+      "BoxScoreMatch": {
+        "properties": {
+          "match_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Match Id"
+          },
+          "home_team": {
+            "type": "string",
+            "title": "Home Team"
+          },
+          "away_team": {
+            "type": "string",
+            "title": "Away Team"
+          },
+          "competition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Competition"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts At"
+          },
+          "venue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "spectators": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spectators"
+          },
+          "referees": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Referees"
+          },
+          "followed_side": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "home",
+                  "away"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followed Side"
+          }
+        },
+        "type": "object",
+        "required": [
+          "match_id",
+          "home_team",
+          "away_team",
+          "competition",
+          "starts_at",
+          "venue",
+          "city",
+          "spectators",
+          "referees",
+          "followed_side"
+        ],
+        "title": "BoxScoreMatch"
+      },
+      "Clip": {
+        "properties": {
+          "start": {
+            "type": "number",
+            "title": "Start"
+          },
+          "end": {
+            "type": "number",
+            "title": "End"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "at"
+        ],
+        "title": "Clip"
+      },
+      "Decision": {
+        "properties": {
+          "decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "Decision",
+        "description": "How the followed team won or lost the point; null undoes the review."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Health": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status"
+          },
+          "database": {
+            "type": "boolean",
+            "title": "Database"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "database"
+        ],
+        "title": "Health"
+      },
+      "JerseyChange": {
+        "properties": {
+          "jersey_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jersey Number"
+          }
+        },
+        "type": "object",
+        "required": [
+          "jersey_number"
+        ],
+        "title": "JerseyChange"
+      },
+      "MatchDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "home_team": {
+            "type": "string",
+            "title": "Home Team"
+          },
+          "away_team": {
+            "type": "string",
+            "title": "Away Team"
+          },
+          "competition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Competition"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts At"
+          },
+          "venue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "followed_side": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "home",
+                  "away"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followed Side"
+          },
+          "sets": {
+            "items": {
+              "$ref": "#/components/schemas/SetScore"
+            },
+            "type": "array",
+            "title": "Sets"
+          },
+          "has_video": {
+            "type": "boolean",
+            "title": "Has Video"
+          },
+          "spectators": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spectators"
+          },
+          "referees": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Referees"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "home_team",
+          "away_team",
+          "competition",
+          "starts_at",
+          "venue",
+          "city",
+          "followed_side",
+          "sets",
+          "has_video",
+          "spectators",
+          "referees",
+          "video"
+        ],
+        "title": "MatchDetail"
+      },
+      "MatchSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "home_team": {
+            "type": "string",
+            "title": "Home Team"
+          },
+          "away_team": {
+            "type": "string",
+            "title": "Away Team"
+          },
+          "competition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Competition"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts At"
+          },
+          "venue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "followed_side": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "home",
+                  "away"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followed Side"
+          },
+          "sets": {
+            "items": {
+              "$ref": "#/components/schemas/SetScore"
+            },
+            "type": "array",
+            "title": "Sets"
+          },
+          "has_video": {
+            "type": "boolean",
+            "title": "Has Video"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "home_team",
+          "away_team",
+          "competition",
+          "starts_at",
+          "venue",
+          "city",
+          "followed_side",
+          "sets",
+          "has_video"
+        ],
+        "title": "MatchSummary"
+      },
+      "NewTouch": {
+        "properties": {
+          "rally_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Rally Id"
+          },
+          "skill": {
+            "type": "string",
+            "title": "Skill"
+          },
+          "video_sec": {
+            "type": "number",
+            "title": "Video Sec"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rally_id",
+          "skill",
+          "video_sec"
+        ],
+        "title": "NewTouch"
+      },
+      "PlayerBoxes": {
+        "properties": {
+          "half": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "near",
+                  "far"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Half"
+          },
+          "boxes": {
+            "additionalProperties": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Boxes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "half",
+          "boxes"
+        ],
+        "title": "PlayerBoxes"
+      },
+      "PlayerChange": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "libero": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Libero"
+          }
+        },
+        "type": "object",
+        "title": "PlayerChange"
+      },
+      "PlayerLine": {
+        "properties": {
+          "points": {
+            "$ref": "#/components/schemas/PointsLine"
+          },
+          "serve": {
+            "$ref": "#/components/schemas/ServeLine"
+          },
+          "reception": {
+            "$ref": "#/components/schemas/ReceptionLine"
+          },
+          "attack": {
+            "$ref": "#/components/schemas/AttackLine"
+          },
+          "block": {
+            "$ref": "#/components/schemas/BlockLine"
+          },
+          "unreviewed_touches": {
+            "type": "integer",
+            "title": "Unreviewed Touches"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "home",
+              "away"
+            ],
+            "title": "Side"
+          },
+          "jersey_number": {
+            "type": "integer",
+            "title": "Jersey Number"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "libero": {
+            "type": "boolean",
+            "title": "Libero"
+          },
+          "sets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "points",
+          "serve",
+          "reception",
+          "attack",
+          "block",
+          "unreviewed_touches",
+          "side",
+          "jersey_number",
+          "name",
+          "libero",
+          "sets"
+        ],
+        "title": "PlayerLine"
+      },
+      "PointsLine": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "break_points": {
+            "type": "integer",
+            "title": "Break Points"
+          },
+          "won_minus_lost": {
+            "type": "integer",
+            "title": "Won Minus Lost"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "break_points",
+          "won_minus_lost"
+        ],
+        "title": "PointsLine"
+      },
+      "PointsWon": {
+        "properties": {
+          "set_number": {
+            "type": "integer",
+            "title": "Set Number"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "home",
+              "away"
+            ],
+            "title": "Side"
+          },
+          "serve": {
+            "type": "integer",
+            "title": "Serve"
+          },
+          "attack": {
+            "type": "integer",
+            "title": "Attack"
+          },
+          "block": {
+            "type": "integer",
+            "title": "Block"
+          },
+          "opponent_error": {
+            "type": "integer",
+            "title": "Opponent Error"
+          },
+          "unclassified": {
+            "type": "integer",
+            "title": "Unclassified"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_number",
+          "side",
+          "serve",
+          "attack",
+          "block",
+          "opponent_error",
+          "unclassified"
+        ],
+        "title": "PointsWon"
+      },
+      "RallyEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "set": {
+            "type": "integer",
+            "title": "Set"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "score": {
+            "$ref": "#/components/schemas/Score"
+          },
+          "serving_side": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "home",
+                  "away"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serving Side"
+          },
+          "winning_side": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "home",
+                  "away"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Winning Side"
+          },
+          "start_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Sec"
+          },
+          "end_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Sec"
+          },
+          "clip_start_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clip Start Sec"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "model_call": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Call"
+          },
+          "call": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call"
+          },
+          "reviewed": {
+            "type": "boolean",
+            "title": "Reviewed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "set",
+          "number",
+          "score",
+          "serving_side",
+          "winning_side",
+          "start_sec",
+          "end_sec",
+          "options",
+          "model_call",
+          "call",
+          "reviewed"
+        ],
+        "title": "RallyEntry"
+      },
+      "RallyList": {
+        "properties": {
+          "match_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Match Id"
+          },
+          "teams": {
+            "$ref": "#/components/schemas/TeamNames"
+          },
+          "followed_side": {
+            "type": "string",
+            "enum": [
+              "home",
+              "away"
+            ],
+            "title": "Followed Side"
+          },
+          "rallies": {
+            "items": {
+              "$ref": "#/components/schemas/RallyEntry"
+            },
+            "type": "array",
+            "title": "Rallies"
+          },
+          "agreement": {
+            "$ref": "#/components/schemas/Agreement"
+          }
+        },
+        "type": "object",
+        "required": [
+          "match_id",
+          "teams",
+          "followed_side",
+          "rallies",
+          "agreement"
+        ],
+        "title": "RallyList"
+      },
+      "ReceptionLine": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "errors": {
+            "type": "integer",
+            "title": "Errors"
+          },
+          "positive_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positive Pct"
+          },
+          "perfect_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Perfect Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "errors",
+          "positive_pct",
+          "perfect_pct"
+        ],
+        "title": "ReceptionLine"
+      },
+      "RecordCounts": {
+        "properties": {
+          "rallies": {
+            "type": "integer",
+            "title": "Rallies"
+          },
+          "unreviewed_rallies": {
+            "type": "integer",
+            "title": "Unreviewed Rallies"
+          },
+          "touches": {
+            "type": "integer",
+            "title": "Touches"
+          },
+          "unreviewed_touches": {
+            "type": "integer",
+            "title": "Unreviewed Touches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rallies",
+          "unreviewed_rallies",
+          "touches",
+          "unreviewed_touches"
+        ],
+        "title": "RecordCounts"
+      },
+      "RosterEntry": {
+        "properties": {
+          "jersey_number": {
+            "type": "integer",
+            "title": "Jersey Number"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "libero": {
+            "type": "boolean",
+            "title": "Libero"
+          },
+          "touches": {
+            "type": "integer",
+            "title": "Touches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "jersey_number",
+          "name",
+          "libero",
+          "touches"
+        ],
+        "title": "RosterEntry"
+      },
+      "Score": {
+        "properties": {
+          "home": {
+            "type": "integer",
+            "title": "Home"
+          },
+          "away": {
+            "type": "integer",
+            "title": "Away"
+          }
+        },
+        "type": "object",
+        "required": [
+          "home",
+          "away"
+        ],
+        "title": "Score"
+      },
+      "ServeLine": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "errors": {
+            "type": "integer",
+            "title": "Errors"
+          },
+          "aces": {
+            "type": "integer",
+            "title": "Aces"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "errors",
+          "aces"
+        ],
+        "title": "ServeLine"
+      },
+      "SetCheck": {
+        "properties": {
+          "checked": {
+            "type": "boolean",
+            "title": "Checked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "checked"
+        ],
+        "title": "SetCheck"
+      },
+      "SetChecked": {
+        "properties": {
+          "set": {
+            "type": "integer",
+            "title": "Set"
+          },
+          "checked": {
+            "type": "boolean",
+            "title": "Checked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set",
+          "checked"
+        ],
+        "title": "SetChecked"
+      },
+      "SetLine": {
+        "properties": {
+          "set_number": {
+            "type": "integer",
+            "title": "Set Number"
+          },
+          "home_points": {
+            "type": "integer",
+            "title": "Home Points"
+          },
+          "away_points": {
+            "type": "integer",
+            "title": "Away Points"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete"
+          },
+          "duration_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Sec"
+          },
+          "partials": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Partials"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_number",
+          "home_points",
+          "away_points",
+          "complete",
+          "duration_sec",
+          "partials"
+        ],
+        "title": "SetLine"
+      },
+      "SetScore": {
+        "properties": {
+          "set_number": {
+            "type": "integer",
+            "title": "Set Number"
+          },
+          "home": {
+            "type": "integer",
+            "title": "Home"
+          },
+          "away": {
+            "type": "integer",
+            "title": "Away"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_number",
+          "home",
+          "away"
+        ],
+        "title": "SetScore"
+      },
+      "SetsWon": {
+        "properties": {
+          "home": {
+            "type": "integer",
+            "title": "Home"
+          },
+          "away": {
+            "type": "integer",
+            "title": "Away"
+          }
+        },
+        "type": "object",
+        "required": [
+          "home",
+          "away"
+        ],
+        "title": "SetsWon"
+      },
+      "SkillLine": {
+        "properties": {
+          "points": {
+            "$ref": "#/components/schemas/PointsLine"
+          },
+          "serve": {
+            "$ref": "#/components/schemas/ServeLine"
+          },
+          "reception": {
+            "$ref": "#/components/schemas/ReceptionLine"
+          },
+          "attack": {
+            "$ref": "#/components/schemas/AttackLine"
+          },
+          "block": {
+            "$ref": "#/components/schemas/BlockLine"
+          },
+          "unreviewed_touches": {
+            "type": "integer",
+            "title": "Unreviewed Touches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "points",
+          "serve",
+          "reception",
+          "attack",
+          "block",
+          "unreviewed_touches"
+        ],
+        "title": "SkillLine"
+      },
+      "TeamNames": {
+        "properties": {
+          "home": {
+            "type": "string",
+            "title": "Home"
+          },
+          "away": {
+            "type": "string",
+            "title": "Away"
+          }
+        },
+        "type": "object",
+        "required": [
+          "home",
+          "away"
+        ],
+        "title": "TeamNames"
+      },
+      "TouchChange": {
+        "properties": {
+          "rejected": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejected"
+          },
+          "skill": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          }
+        },
+        "type": "object",
+        "title": "TouchChange",
+        "description": "One change at a time: reject or restore, a new skill, or a grade."
+      },
+      "TouchEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "rally_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Rally Id"
+          },
+          "set": {
+            "type": "integer",
+            "title": "Set"
+          },
+          "rally": {
+            "type": "integer",
+            "title": "Rally"
+          },
+          "score": {
+            "$ref": "#/components/schemas/Score"
+          },
+          "rally_start_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rally Start Sec"
+          },
+          "rally_end_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rally End Sec"
+          },
+          "sequence": {
+            "type": "integer",
+            "title": "Sequence"
+          },
+          "skill": {
+            "type": "string",
+            "title": "Skill"
+          },
+          "model_skill": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Skill"
+          },
+          "grade": {
+            "type": "string",
+            "title": "Grade"
+          },
+          "model_grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Grade"
+          },
+          "checked_grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked Grade"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "human",
+              "model",
+              "scoreboard"
+            ],
+            "title": "Source"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "video_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Sec"
+          },
+          "rejected": {
+            "type": "boolean",
+            "title": "Rejected"
+          },
+          "checked_by_person": {
+            "type": "boolean",
+            "title": "Checked By Person"
+          },
+          "jersey": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jersey"
+          },
+          "clip": {
+            "$ref": "#/components/schemas/Clip"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "rally_id",
+          "set",
+          "rally",
+          "score",
+          "rally_start_sec",
+          "rally_end_sec",
+          "sequence",
+          "skill",
+          "model_skill",
+          "grade",
+          "model_grade",
+          "checked_grade",
+          "source",
+          "confidence",
+          "video_sec",
+          "rejected",
+          "checked_by_person",
+          "jersey",
+          "clip",
+          "suggestion",
+          "why"
+        ],
+        "title": "TouchEntry"
+      },
+      "TouchList": {
+        "properties": {
+          "match_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Match Id"
+          },
+          "teams": {
+            "$ref": "#/components/schemas/TeamNames"
+          },
+          "followed_side": {
+            "type": "string",
+            "enum": [
+              "home",
+              "away"
+            ],
+            "title": "Followed Side"
+          },
+          "fps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fps"
+          },
+          "touches": {
+            "items": {
+              "$ref": "#/components/schemas/TouchEntry"
+            },
+            "type": "array",
+            "title": "Touches"
+          },
+          "checked": {
+            "type": "integer",
+            "title": "Checked"
+          },
+          "named": {
+            "type": "integer",
+            "title": "Named"
+          },
+          "sets": {
+            "items": {
+              "$ref": "#/components/schemas/SetChecked"
+            },
+            "type": "array",
+            "title": "Sets"
+          },
+          "roster": {
+            "items": {
+              "$ref": "#/components/schemas/RosterEntry"
+            },
+            "type": "array",
+            "title": "Roster"
+          }
+        },
+        "type": "object",
+        "required": [
+          "match_id",
+          "teams",
+          "followed_side",
+          "fps",
+          "touches",
+          "checked",
+          "named",
+          "sets",
+          "roster"
+        ],
+        "title": "TouchList"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VideoInfo": {
+        "properties": {
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "fps": {
+            "type": "number",
+            "title": "Fps"
+          },
+          "frame_count": {
+            "type": "integer",
+            "title": "Frame Count"
+          },
+          "duration_sec": {
+            "type": "number",
+            "title": "Duration Sec"
+          }
+        },
+        "type": "object",
+        "required": [
+          "width",
+          "height",
+          "fps",
+          "frame_count",
+          "duration_sec"
+        ],
+        "title": "VideoInfo"
+      }
+    }
+  }
+}

@@ -1,26 +1,16 @@
 """The web app's API: what it answers, and that one organization never sees another's."""
 
-import hashlib
 import json
-from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
+from seed import seed_match
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from volleyanalytics.api.app import create_app
 from volleyanalytics.api.deps import current_organization
-from volleyanalytics.models import (
-    Match,
-    MatchRoster,
-    Organization,
-    Player,
-    Rally,
-    Team,
-    Touch,
-    Video,
-)
+from volleyanalytics.models import Organization, Rally, Video
 from volleyanalytics.stats import match_report
 from volleyanalytics.storage import LocalStorage
 
@@ -31,88 +21,13 @@ def _client(app) -> TestClient:
     return TestClient(app, base_url="http://127.0.0.1")
 
 
-def _seed(session: Session, prefix: str, organization=None, video_key=None) -> Match:
-    """A match that follows the away team: two rallies in set 1, one in set 2."""
-    owner = {"organization_id": organization} if organization else {}
-    home, away = Team(name=f"{prefix} Home", **owner), Team(name=f"{prefix} Away", **owner)
-    session.add_all([home, away])
-    session.flush()
-    match = Match(
-        home_team_id=home.id,
-        away_team_id=away.id,
-        followed_side="away",
-        competition="U20",
-        starts_at=datetime(2026, 11, 1, 17, tzinfo=UTC),
-        venue="Hall",
-        first_referee="A. Referee",
-        **owner,
-    )
-    session.add(match)
-    session.flush()
-    player = Player(display_name=f"{prefix} Hitter", **owner)
-    session.add(player)
-    session.flush()
-    entry = MatchRoster(match_id=match.id, player_id=player.id, side="away", jersey_number=7)
-    session.add(entry)
-    session.flush()
-    for set_number, number, winner, grade in (
-        (1, 1, "away", "kill"),
-        (1, 2, "home", "error"),
-        (2, 1, "away", "kill"),
-    ):
-        start = 100.0 * (set_number - 1) + 20.0 * number
-        rally = Rally(
-            match_id=match.id,
-            set_number=set_number,
-            rally_number=number,
-            serving_side="away",
-            winning_side=winner,
-            start_sec=start,
-            end_sec=start + 10,
-            source="scoreboard",
-        )
-        session.add(rally)
-        session.flush()
-        session.add(
-            Touch(
-                match_id=match.id,
-                rally_id=rally.id,
-                sequence=1,
-                side="away",
-                roster_id=entry.id,
-                skill="attack",
-                grade=grade,
-                video_sec=start + 8,
-                source="model",
-                confidence=0.9,
-            )
-        )
-    if video_key:
-        session.add(
-            Video(
-                match_id=match.id,
-                original_filename=video_key,
-                storage_key=video_key,
-                sha256=hashlib.sha256(prefix.encode()).hexdigest(),
-                size_bytes=len(VIDEO_BYTES),
-                width=1280,
-                height=720,
-                fps=30.0,
-                frame_count=300,
-                duration_sec=10.0,
-                duration_source="container",
-                **owner,
-            )
-        )
-    session.flush()
-    return match
-
-
 @pytest.mark.integration
 def test_the_api_lists_a_match_with_its_box_score_rallies_and_video(database, tmp_path):
     (tmp_path / "match.mp4").write_bytes(VIDEO_BYTES)
     with Session(database) as session, session.begin():
-        match_id = _seed(session, "Local", video_key="match.mp4").id
+        match_id = seed_match(
+            session, "Local", video={"storage_key": "match.mp4", "size_bytes": len(VIDEO_BYTES)}
+        ).id
     client = _client(create_app(engine=database, storage=LocalStorage(tmp_path)))
 
     health = client.get("/api/health")
@@ -170,12 +85,17 @@ def test_the_api_lists_a_match_with_its_box_score_rallies_and_video(database, tm
 def test_an_organization_never_sees_another_organizations_match(database, tmp_path):
     (tmp_path / "theirs.mp4").write_bytes(VIDEO_BYTES)
     with Session(database) as session, session.begin():
-        ours = _seed(session, "Local").id
+        ours = seed_match(session, "Local").id
         other = Organization(name="Other club")
         session.add(other)
         session.flush()
         other_id = other.id
-        theirs = _seed(session, "Other", organization=other_id, video_key="theirs.mp4").id
+        theirs = seed_match(
+            session,
+            "Other",
+            organization=other_id,
+            video={"storage_key": "theirs.mp4", "size_bytes": len(VIDEO_BYTES)},
+        ).id
     app = create_app(engine=database, storage=LocalStorage(tmp_path))
     client = _client(app)
 
@@ -194,7 +114,7 @@ def test_an_organization_never_sees_another_organizations_match(database, tmp_pa
 @pytest.mark.integration
 def test_review_needs_a_match_that_follows_one_team(database):
     with Session(database) as session, session.begin():
-        match = _seed(session, "Local")
+        match = seed_match(session, "Local")
         match.followed_side = None
         match_id = match.id
     client = _client(create_app(engine=database))
@@ -239,11 +159,11 @@ def test_the_built_interface_is_served_for_every_page_path(tmp_path):
 @pytest.mark.integration
 def test_point_review_decisions_are_stored_and_can_be_undone(database):
     with Session(database) as session, session.begin():
-        match_id = _seed(session, "Local").id
+        match_id = seed_match(session, "Local").id
         other = Organization(name="Other club")
         session.add(other)
         session.flush()
-        theirs = _seed(session, "Other", organization=other.id)
+        theirs = seed_match(session, "Other", organization=other.id)
         their_match, their_rally = (
             theirs.id,
             session.scalar(select(Rally.id).where(Rally.match_id == theirs.id)),
@@ -283,7 +203,9 @@ def test_point_review_decisions_are_stored_and_can_be_undone(database):
 @pytest.mark.integration
 def test_touch_checking_changes_players_skills_and_touches(database, tmp_path):
     with Session(database) as session, session.begin():
-        match = _seed(session, "Local", video_key="match.mp4")
+        match = seed_match(
+            session, "Local", video={"storage_key": "match.mp4", "size_bytes": len(VIDEO_BYTES)}
+        )
         match_id, sha = match.id, session.scalar(select(Video.sha256))
     ours = tmp_path / "near.json"
     ours.write_text(
@@ -346,3 +268,14 @@ def test_touch_checking_changes_players_skills_and_touches(database, tmp_path):
     named = client.patch(f"{base}/roster/7", json={"name": "  Ivan   Petrov "}).json()
     assert {p["jersey_number"]: p["name"] for p in named["roster"]}[7] == "Ivan Petrov"
     assert client.patch(f"{base}/roster/99", json={"libero": True}).status_code == 400
+
+
+def test_the_interfaces_copy_of_the_api_description_is_current():
+    from pathlib import Path
+
+    from volleyanalytics.api.app import openapi_schema
+
+    committed = Path(__file__).resolve().parents[1] / "web" / "src" / "api" / "openapi.json"
+    assert json.loads(committed.read_text(encoding="utf-8")) == openapi_schema(), (
+        "Run `volleyanalytics api-schema`, then `npm run api-types` in web/."
+    )

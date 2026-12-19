@@ -26,6 +26,12 @@ describes the core tools, not an approved model checkpoint.
 | Starlette, Uvicorn | BSD-3-Clause; https://github.com/encode/starlette/blob/master/LICENSE.md | Web framework under FastAPI; local server |
 | anyio, h11, click, idna, annotated-doc, annotated-types, typing-inspection, opentelemetry-api | MIT / BSD-3-Clause / Apache-2.0 (opentelemetry-api) | FastAPI and Uvicorn dependencies |
 | httpx2, httpcore2, truststore | BSD-3-Clause / MIT | Test client for the API (development only) |
+| Node.js 26 LTS | MIT; https://github.com/nodejs/node/blob/main/LICENSE | Builds and tests the interface; portable under `.tools/node/` |
+| React, React Router, TanStack Query | MIT | Interface, its pages and its API data |
+| Mantine (core, hooks, notifications) | MIT; https://github.com/mantinedev/mantine/blob/master/LICENSE | Interface components |
+| Vite, @vitejs/plugin-react, PostCSS | MIT | Interface build |
+| TypeScript, Playwright | Apache-2.0 | Type checks; end-to-end tests in the installed Microsoft Edge |
+| Vitest, Testing Library, jsdom, ESLint, typescript-eslint, openapi-typescript | MIT | Interface checks and the types generated from the API |
 
 Do not assume a library license grants rights to its pretrained weights or datasets.
 Before distribution, review installed wheel notices and bundled/transitive libraries

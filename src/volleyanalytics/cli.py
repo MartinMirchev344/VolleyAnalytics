@@ -359,6 +359,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Saved action detections (match-detect output) to zoom in on each touch's player",
     )
+    schema = commands.add_parser(
+        "api-schema", help="Write the API description the interface's types are generated from"
+    )
+    schema.add_argument("--output", type=Path, default=Path("web/src/api/openapi.json"))
     review = commands.add_parser(
         "review", help="Review how each point was won, on a local page (this computer only)"
     )
@@ -703,6 +707,12 @@ def main(argv: list[str] | None = None) -> int:
             from volleyanalytics.api.app import serve
 
             return serve(args.port, args.ui_dir, args.detections)
+        elif args.command == "api-schema":
+            from volleyanalytics.api.app import openapi_schema
+
+            text = json.dumps(openapi_schema(), indent=2, ensure_ascii=False) + "\n"
+            args.output.write_text(text, encoding="utf-8")
+            result = {"written": str(args.output)}
         elif args.command == "review":
             from volleyanalytics.review import rallies, serve_review
 

@@ -477,10 +477,11 @@ New-Item -ItemType Directory -Force outputs | Out-Null
 .\.venv\Scripts\python.exe -m pytest -q --basetemp outputs/test-tmp
 .\.venv\Scripts\ruff.exe check src tests migrations
 .\.venv\Scripts\ruff.exe format --check src tests migrations
+cd web; npm run typecheck; npm run lint; npm test; npm run e2e; cd ..
 ```
 
-Database integration checks run only with `TEST_DATABASE_URL` set to a dedicated
-test database. Tests create synthetic video; they do not measure volleyball model
+Database integration checks and the interface's end-to-end tests (in Microsoft Edge)
+run only with `TEST_DATABASE_URL` set to a dedicated test database. Tests create synthetic video; they do not measure volleyball model
 quality.
 
 ## Project documents

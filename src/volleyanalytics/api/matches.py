@@ -9,9 +9,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
 
 from volleyanalytics.api.deps import MatchDep, OrganizationDep, SessionDep, StorageDep
-from volleyanalytics.api.schemas import BoxScore, MatchDetail, MatchSummary, RallyList, VideoInfo
+from volleyanalytics.api.schemas import BoxScore, MatchDetail, MatchSummary, VideoInfo
 from volleyanalytics.models import Match, Rally, Team, Video
-from volleyanalytics.review import rallies
 from volleyanalytics.stats import match_report
 from volleyanalytics.storage import LocalStorage
 
@@ -82,12 +81,6 @@ def get_match(match: MatchDep, session: SessionDep):
 @router.get("/{match_id}/boxscore", response_model=BoxScore)
 def get_box_score(match: MatchDep, session: SessionDep, reviewed_only: bool = False):
     return match_report(session, match.id, reviewed_only=reviewed_only)
-
-
-@router.get("/{match_id}/rallies", response_model=RallyList)
-def list_rallies(match: MatchDep, session: SessionDep):
-    """Every rally with its score, the clip to watch, the model's call and the review."""
-    return rallies(session, match.id)
 
 
 @router.get("/{match_id}/video", response_class=FileResponse)

@@ -193,3 +193,101 @@ class RallyList(BaseModel):
 class Health(BaseModel):
     status: Literal["ok"]
     database: bool
+
+
+class Decision(BaseModel):
+    """How the followed team won or lost the point; null undoes the review."""
+
+    decision: str | None
+
+
+class Clip(BaseModel):
+    start: float
+    end: float
+    # The moment of the touch, where playback stops; null when its time is not known.
+    at: float | None
+
+
+class TouchEntry(BaseModel):
+    id: UUID
+    rally_id: UUID
+    set: int
+    rally: int
+    score: Score
+    rally_start_sec: float | None
+    rally_end_sec: float | None
+    sequence: int
+    skill: str
+    model_skill: str | None
+    grade: str
+    model_grade: str | None
+    checked_grade: str | None
+    source: Literal["human", "model", "scoreboard"]
+    confidence: float | None
+    video_sec: float | None
+    rejected: bool
+    checked_by_person: bool
+    jersey: int | None
+    clip: Clip
+    # A likely jersey number from the numbers already given, and why.
+    suggestion: int | None
+    why: str | None
+
+
+class SetChecked(BaseModel):
+    set: int
+    checked: bool
+
+
+class RosterEntry(BaseModel):
+    jersey_number: int
+    name: str | None
+    libero: bool
+    touches: int
+
+
+class TouchList(BaseModel):
+    match_id: UUID
+    teams: TeamNames
+    followed_side: Side
+    fps: float | None
+    touches: list[TouchEntry]
+    checked: int
+    named: int
+    sets: list[SetChecked]
+    roster: list[RosterEntry]
+
+
+class PlayerBoxes(BaseModel):
+    # The half of the court the detections file covers.
+    half: Literal["near", "far"] | None
+    # Frame number -> [x1, y1, x2, y2] in video pixels.
+    boxes: dict[str, list[float]]
+
+
+class JerseyChange(BaseModel):
+    jersey_number: int | None
+
+
+class TouchChange(BaseModel):
+    """One change at a time: reject or restore, a new skill, or a grade."""
+
+    rejected: bool | None = None
+    skill: str | None = None
+    grade: str | None = None
+
+
+class NewTouch(BaseModel):
+    rally_id: UUID
+    skill: str
+    video_sec: float
+
+
+class SetCheck(BaseModel):
+    checked: bool
+
+
+class PlayerChange(BaseModel):
+    # A blank name goes back to "#N"; a missing field stays as it is.
+    name: str | None = None
+    libero: bool | None = None

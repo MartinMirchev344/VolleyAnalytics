@@ -597,8 +597,11 @@ def checks(session: Session, match_id: UUID) -> dict:
     }
 
 
-def player_boxes(session: Session, match_id: UUID, detections: list[Path]) -> dict[str, dict]:
-    """Each followed-team touch's player box by frame, from saved action detections."""
+def player_boxes(
+    session: Session, match_id: UUID, detections: list[Path], skip_other_videos: bool = False
+) -> dict[str, dict]:
+    """Each followed-team touch's player box by frame, from saved action detections.
+    Files made from another video are refused, or with `skip_other_videos` left out."""
     from volleyanalytics.actions import SKILL_TO_CLASS
     from volleyanalytics.provenance import load_json
     from volleyanalytics.showcase import touch_boxes
@@ -607,9 +610,12 @@ def player_boxes(session: Session, match_id: UUID, detections: list[Path]) -> di
     video = session.scalar(select(Video).where(Video.match_id == match_id))
     if video is None:
         raise ValueError(f"Match {match_id} has no registered video.")
-    saved = [load_json(path) for path in detections]
-    for path, file in zip(detections, saved, strict=True):
-        if file.get("video_sha256") != video.sha256:
+    saved = []
+    for path in detections:
+        file = load_json(path)
+        if file.get("video_sha256") == video.sha256:
+            saved.append(file)
+        elif not skip_other_videos:
             raise ValueError(f"{path} was made from a different video.")
     rows = session.scalars(
         select(Touch).where(

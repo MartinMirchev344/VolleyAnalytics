@@ -352,6 +352,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     web.add_argument("--port", type=int, default=8000)
     web.add_argument("--ui-dir", type=Path, help="Built interface folder (default: web/dist)")
+    web.add_argument(
+        "--detections",
+        type=Path,
+        nargs="*",
+        default=[],
+        help="Saved action detections (match-detect output) to zoom in on each touch's player",
+    )
     review = commands.add_parser(
         "review", help="Review how each point was won, on a local page (this computer only)"
     )
@@ -695,7 +702,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "app":
             from volleyanalytics.api.app import serve
 
-            return serve(args.port, args.ui_dir)
+            return serve(args.port, args.ui_dir, args.detections)
         elif args.command == "review":
             from volleyanalytics.review import rallies, serve_review
 

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from sqlalchemy import Engine, create_engine, text
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from volleyanalytics.api import matches
+from volleyanalytics.api import matches, rallies, touches
 from volleyanalytics.api.deps import SessionDep
 from volleyanalytics.api.schemas import Health
 from volleyanalytics.db import database_url
@@ -36,10 +36,12 @@ def create_app(
     engine: Engine | None = None,
     storage: StorageBackend | None = None,
     ui_dir: Path | None = None,
+    detections: Sequence[Path] = (),
     allowed_hosts: Sequence[str] = LOCAL_HOSTS,
 ) -> FastAPI:
     """Without `engine` the app connects with DATABASE_URL; without `storage` it reads
-    videos from VOLLEYANALYTICS_STORAGE_ROOT when one is first asked for."""
+    videos from VOLLEYANALYTICS_STORAGE_ROOT when one is first asked for. `detections`
+    are saved action detections (match-detect output) that place each touch's player."""
     owns_engine = engine is None
 
     @asynccontextmanager
@@ -51,6 +53,8 @@ def create_app(
     app = FastAPI(title="VolleyAnalytics", version="0.1.0", lifespan=lifespan)
     app.state.engine = engine or create_engine(database_url(), connect_args={"connect_timeout": 5})
     app.state.storage = storage
+    app.state.detections = list(detections)
+    app.state.boxes = {}  # match ID -> player boxes, read from the detections once
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(allowed_hosts))
 
     @app.exception_handler(ValueError)
@@ -68,7 +72,8 @@ def create_app(
             database = False
         return {"status": "ok", "database": database}
 
-    api.include_router(matches.router)
+    for module in (matches, rallies, touches):
+        api.include_router(module.router)
     app.include_router(api)
     _serve_interface(app, (ui_dir or UI_DIR).resolve())
     return app
@@ -94,11 +99,11 @@ def _serve_interface(app: FastAPI, folder: Path) -> None:
         return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
 
-def serve(port: int, ui_dir: Path | None = None) -> int:
+def serve(port: int, ui_dir: Path | None = None, detections: Sequence[Path] = ()) -> int:
     """Serve the app on this computer only until Ctrl+C."""
     import uvicorn
 
-    app = create_app(ui_dir=ui_dir)
+    app = create_app(ui_dir=ui_dir, detections=detections)
     print(f"VolleyAnalytics: http://127.0.0.1:{port} (Ctrl+C to stop)", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
     return 0

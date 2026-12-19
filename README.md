@@ -269,11 +269,16 @@ shows another's matches; until sign-in exists that is always the local organizat
 which the CLI also uses. It lists the matches with their set scores and serves each
 match's details, box score (`?reviewed_only=true` for reviewed records only), rallies
 with the model's and the reviewed calls, and video (with byte ranges, so the player can
-seek). FastAPI describes the API at `/docs` while the app runs. Requests for any other
-host name than this computer's are refused.
+seek). It stores point review decisions and touch checks through the same code as the
+`review` and `jerseys` pages: a jersey number, a rejected touch, a corrected skill or
+grade, an added or removed touch, a checked set, a player's name or libero flag. With
+`--detections`, it boxes each touch's player from saved action detections, using only
+the files made from that match's video. FastAPI describes the API at `/docs` while the
+app runs. Requests for any other host name than this computer's are refused, and changes
+are accepted only as JSON, which a page on another site cannot send here.
 
 ```powershell
-.\.venv\Scripts\python.exe -m volleyanalytics app
+.\.venv\Scripts\python.exe -m volleyanalytics app --detections outputs/match/near-v1.json outputs/match/far-v1.json
 ```
 
 `review` checks how each point was won, for a match that follows one team, on a local

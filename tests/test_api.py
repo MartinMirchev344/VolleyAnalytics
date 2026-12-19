@@ -1,11 +1,12 @@
 """The web app's API: what it answers, and that one organization never sees another's."""
 
 import hashlib
+import json
 from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from volleyanalytics.api.app import create_app
@@ -59,14 +60,15 @@ def _seed(session: Session, prefix: str, organization=None, video_key=None) -> M
         (1, 2, "home", "error"),
         (2, 1, "away", "kill"),
     ):
+        start = 100.0 * (set_number - 1) + 20.0 * number
         rally = Rally(
             match_id=match.id,
             set_number=set_number,
             rally_number=number,
             serving_side="away",
             winning_side=winner,
-            start_sec=20.0 * number,
-            end_sec=20.0 * number + 10,
+            start_sec=start,
+            end_sec=start + 10,
             source="scoreboard",
         )
         session.add(rally)
@@ -80,8 +82,9 @@ def _seed(session: Session, prefix: str, organization=None, video_key=None) -> M
                 roster_id=entry.id,
                 skill="attack",
                 grade=grade,
-                video_sec=20.0 * number + 8,
+                video_sec=start + 8,
                 source="model",
+                confidence=0.9,
             )
         )
     if video_key:
@@ -231,3 +234,115 @@ def test_the_built_interface_is_served_for_every_page_path(tmp_path):
 
     unbuilt = _client(_offline_app(ui_dir=tmp_path / "missing")).get("/")
     assert unbuilt.status_code == 503 and "npm run build" in unbuilt.text
+
+
+@pytest.mark.integration
+def test_point_review_decisions_are_stored_and_can_be_undone(database):
+    with Session(database) as session, session.begin():
+        match_id = _seed(session, "Local").id
+        other = Organization(name="Other club")
+        session.add(other)
+        session.flush()
+        theirs = _seed(session, "Other", organization=other.id)
+        their_match, their_rally = (
+            theirs.id,
+            session.scalar(select(Rally.id).where(Rally.match_id == theirs.id)),
+        )
+    client = _client(create_app(engine=database))
+    first = client.get(f"/api/matches/{match_id}/rallies").json()["rallies"][0]
+    url = f"/api/matches/{match_id}/rallies/{first['id']}/decision"
+
+    listing = client.put(url, json={"decision": "their_error"}).json()
+    decided = listing["rallies"][0]
+    assert (decided["call"], decided["reviewed"]) == ("their_error", True)
+    assert listing["agreement"]["reviewed"] == 1 and listing["agreement"]["agreed"] == 0
+    box = client.get(f"/api/matches/{match_id}/boxscore", params={"reviewed_only": True})
+    assert box.json()["records"]["rallies"] == 1
+
+    wrong = client.put(url, json={"decision": "reception_error"})  # they won this rally
+    assert wrong.status_code == 400 and "Decision must be one of" in wrong.json()["detail"]
+    undone = client.put(url, json={"decision": None}).json()["rallies"][0]
+    assert (undone["call"], undone["reviewed"]) == (None, False)
+    # A form post (what another site's page could send) is not accepted.
+    form = client.put(url, content="decision=ace", headers={"Content-Type": "text/plain"})
+    assert form.status_code == 422
+
+    # Another organization's rally is not found, through either match.
+    elsewhere = client.put(
+        f"/api/matches/{their_match}/rallies/{their_rally}/decision", json={"decision": "kill"}
+    )
+    assert elsewhere.status_code == 404
+    mixed = client.put(
+        f"/api/matches/{match_id}/rallies/{their_rally}/decision", json={"decision": "kill"}
+    )
+    assert mixed.status_code == 400
+    with Session(database) as session:
+        assert session.get(Rally, their_rally).review_status == "unreviewed"
+
+
+@pytest.mark.integration
+def test_touch_checking_changes_players_skills_and_touches(database, tmp_path):
+    with Session(database) as session, session.begin():
+        match = _seed(session, "Local", video_key="match.mp4")
+        match_id, sha = match.id, session.scalar(select(Video.sha256))
+    ours = tmp_path / "near.json"
+    ours.write_text(
+        json.dumps(
+            {
+                "video_sha256": sha,
+                "side": "near",
+                "clips": [
+                    {
+                        "detections": [
+                            {
+                                "frame_index": 840,
+                                "class": "spike",
+                                "score": 0.9,
+                                "bbox": [1, 2, 3, 4],
+                            }
+                        ]
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    other_video = tmp_path / "other.json"
+    other_video.write_text(json.dumps({"video_sha256": "f" * 64, "clips": []}), encoding="utf-8")
+    client = _client(create_app(engine=database, detections=[ours, other_video]))
+    base = f"/api/matches/{match_id}"
+
+    listing = client.get(f"{base}/touches").json()
+    assert [t["jersey"] for t in listing["touches"]] == [7, 7, 7]
+    first, rally_id = listing["touches"][0]["id"], listing["touches"][0]["rally_id"]
+
+    boxes = client.get(f"{base}/touches/boxes").json()
+    assert list(boxes) == [first] and boxes[first]["half"] == "near"
+    assert boxes[first]["boxes"]["840"] == [1, 2, 3, 4]
+
+    listing = client.put(f"{base}/touches/{first}/jersey", json={"jersey_number": 9}).json()
+    assert listing["touches"][0]["jersey"] == 9
+    assert [p["jersey_number"] for p in listing["roster"]] == [7, 9]
+
+    rejected = client.patch(f"{base}/touches/{first}", json={"rejected": True}).json()
+    assert rejected["touches"][0]["rejected"] is True
+    both = client.patch(f"{base}/touches/{first}", json={"rejected": False, "skill": "dig"})
+    assert both.status_code == 400 and "Send one of" in both.json()["detail"]
+
+    added = client.post(
+        f"{base}/touches", json={"rally_id": rally_id, "skill": "dig", "video_sec": 25.0}
+    )
+    assert added.status_code == 201
+    new = [t for t in added.json()["touches"] if t["source"] == "human"]
+    assert [(t["skill"], t["video_sec"]) for t in new] == [("dig", 25.0)]
+    outside = client.post(
+        f"{base}/touches", json={"rally_id": rally_id, "skill": "dig", "video_sec": 99.0}
+    )
+    assert outside.status_code == 400
+    assert len(client.delete(f"{base}/touches/{new[0]['id']}").json()["touches"]) == 3
+
+    checked = client.put(f"{base}/sets/1/checked", json={"checked": True}).json()
+    assert checked["sets"] == [{"set": 1, "checked": True}, {"set": 2, "checked": False}]
+    named = client.patch(f"{base}/roster/7", json={"name": "  Ivan   Petrov "}).json()
+    assert {p["jersey_number"]: p["name"] for p in named["roster"]}[7] == "Ivan Petrov"
+    assert client.patch(f"{base}/roster/99", json={"libero": True}).status_code == 400

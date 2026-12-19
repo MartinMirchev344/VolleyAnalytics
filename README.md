@@ -277,6 +277,13 @@ the files made from that match's video. FastAPI describes the API at `/docs` whi
 app runs. Requests for any other host name than this computer's are refused, and changes
 are accepted only as JSON, which a page on another site cannot send here.
 
+The interface (http://127.0.0.1:8000 while `app` runs; build it first, see
+[docs/setup.md](docs/setup.md)) lists the matches and opens each one on its box score:
+the sets with durations and the scores at 8, 16 and 21, a DataVolley-style line per
+player with team totals, and how each team won its points. Figures that still contain
+unreviewed model records are marked as estimates; a switch counts reviewed records only,
+and the box score downloads as CSV.
+
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics app --detections outputs/match/near-v1.json outputs/match/far-v1.json
 ```

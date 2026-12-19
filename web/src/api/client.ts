@@ -45,6 +45,13 @@ export async function request<T>(path: string, method: Method = "GET", body?: un
   return (await response.json()) as T;
 }
 
+const match = (id: string) => `/api/matches/${encodeURIComponent(id)}`;
+
 export const api = {
   health: () => request<Schemas["Health"]>("/api/health"),
+  matches: () => request<Schemas["MatchSummary"][]>("/api/matches"),
+  match: (id: string) => request<Schemas["MatchDetail"]>(match(id)),
+  boxScore: (id: string, reviewedOnly: boolean) =>
+    request<Schemas["BoxScore"]>(`${match(id)}/boxscore?reviewed_only=${reviewedOnly}`),
+  videoUrl: (id: string) => `${match(id)}/video`,
 };

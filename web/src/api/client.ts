@@ -61,4 +61,22 @@ export const api = {
       "PUT",
       { decision } satisfies Schemas["Decision"],
     ),
+  touches: (id: string) => request<Schemas["TouchList"]>(`${match(id)}/touches`),
+  boxes: (id: string) => request<Record<string, Schemas["PlayerBoxes"]>>(`${match(id)}/touches/boxes`),
+  assignJersey: (id: string, touchId: string, jersey: number | null) =>
+    request<Schemas["TouchList"]>(`${match(id)}/touches/${encodeURIComponent(touchId)}/jersey`, "PUT", {
+      jersey_number: jersey,
+    } satisfies Schemas["JerseyChange"]),
+  changeTouch: (id: string, touchId: string, change: Schemas["TouchChange"]) =>
+    request<Schemas["TouchList"]>(`${match(id)}/touches/${encodeURIComponent(touchId)}`, "PATCH", change),
+  removeTouch: (id: string, touchId: string) =>
+    request<Schemas["TouchList"]>(`${match(id)}/touches/${encodeURIComponent(touchId)}`, "DELETE"),
+  addTouch: (id: string, touch: Schemas["NewTouch"]) =>
+    request<Schemas["TouchList"]>(`${match(id)}/touches`, "POST", touch),
+  checkSet: (id: string, set: number, checked: boolean) =>
+    request<Schemas["TouchList"]>(`${match(id)}/sets/${set}/checked`, "PUT", {
+      checked,
+    } satisfies Schemas["SetCheck"]),
+  changePlayer: (id: string, jersey: number, change: Schemas["PlayerChange"]) =>
+    request<Schemas["TouchList"]>(`${match(id)}/roster/${jersey}`, "PATCH", change),
 };

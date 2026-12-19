@@ -2,12 +2,14 @@ import { Box } from "@mantine/core";
 import { useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
 
 export type VideoHandle = {
-  /** Play from `start`; at `end` stop, or start over when looping. */
-  playClip: (start: number, end: number | null) => void;
-  /** Show the frame at `time`, paused. */
-  showFrame: (time: number) => void;
-  toggle: () => void;
+  /** Play from `start`; at `end` stop (and show `settle`, if given) or start over when looping. */
+  playClip: (start: number, end: number | null, settle?: number | null) => void;
+  /** Play or pause; `keepClip: false` lets playback run past the clip's end. */
+  toggle: (keepClip?: boolean) => void;
+  /** Move by `seconds` and keep playing. */
   seekBy: (seconds: number) => void;
+  /** Pause and move by `seconds` (a frame, for example). */
+  step: (seconds: number) => void;
   video: () => HTMLVideoElement | null;
 };
 
@@ -16,13 +18,18 @@ type Props = {
   label: string;
   loop?: boolean;
   rate?: number;
-  /** Drawn over the picture, in a box of the video's size (for player boxes). */
-  children?: ReactNode;
-  onTimeUpdate?: (seconds: number) => void;
+  controls?: boolean;
+  muted?: boolean;
+  /** Width / height of the picture; the player keeps it, so overlays line up with it. */
+  aspect?: number;
   /** CSS height limit, so the controls around the video stay on screen. */
   maxHeight?: string;
+  /** Drawn over the picture, in a box of exactly its size (for player boxes). */
+  children?: ReactNode;
   ref?: Ref<VideoHandle>;
 };
+
+type Clip = { start: number; end: number | null; settle: number | null };
 
 /** The match video with clip playback; the parent drives it through `ref`. */
 export function VideoPlayer({
@@ -30,83 +37,108 @@ export function VideoPlayer({
   label,
   loop = false,
   rate = 1,
-  children,
-  onTimeUpdate,
+  controls = true,
+  muted = false,
+  aspect = 16 / 9,
   maxHeight = "62vh",
+  children,
   ref,
 }: Props) {
   const element = useRef<HTMLVideoElement>(null);
-  const clip = useRef<{ start: number; end: number | null } | null>(null);
+  const clip = useRef<Clip | null>(null);
   const loopRef = useRef(loop);
-  const onTime = useRef(onTimeUpdate);
   useEffect(() => {
     loopRef.current = loop;
-    onTime.current = onTimeUpdate;
   });
 
   useEffect(() => {
     if (element.current) element.current.playbackRate = rate;
   }, [rate]);
 
+  // While playing, check every animation frame whether the clip is over: `timeupdate`
+  // fires only about four times a second, which overshoots a short clip.
+  useEffect(() => {
+    const video = element.current;
+    if (!video) return;
+    let frame = 0;
+    const check = () => {
+      const current = clip.current;
+      if (current && current.end !== null && video.currentTime >= current.end) {
+        if (loopRef.current) {
+          video.currentTime = current.start;
+        } else {
+          video.pause();
+          clip.current = null;
+          if (current.settle !== null) video.currentTime = current.settle;
+        }
+      }
+      if (!video.paused) frame = requestAnimationFrame(check);
+    };
+    const start = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(check);
+    };
+    video.addEventListener("play", start);
+    return () => {
+      video.removeEventListener("play", start);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
   useImperativeHandle(
     ref,
     () => ({
-      playClip(start, end) {
+      playClip(start, end, settle = null) {
         const video = element.current;
         if (!video) return;
-        clip.current = { start, end };
+        clip.current = { start, end, settle };
         video.currentTime = Math.max(0, start);
         // Browsers refuse to play with sound before the first click or key press.
         video.play().catch(() => {});
       },
-      showFrame(time) {
+      toggle(keepClip = true) {
         const video = element.current;
         if (!video) return;
-        clip.current = null;
-        video.pause();
-        video.currentTime = Math.max(0, time);
-      },
-      toggle() {
-        const video = element.current;
-        if (!video) return;
-        if (video.paused) video.play().catch(() => {});
-        else video.pause();
+        if (!video.paused) {
+          video.pause();
+          return;
+        }
+        if (!keepClip && clip.current) clip.current = { ...clip.current, end: null };
+        video.play().catch(() => {});
       },
       seekBy(seconds) {
         const video = element.current;
         if (video) video.currentTime = Math.max(0, video.currentTime + seconds);
+      },
+      step(seconds) {
+        const video = element.current;
+        if (!video) return;
+        video.pause();
+        clip.current = null;
+        video.currentTime = Math.max(0, video.currentTime + seconds);
       },
       video: () => element.current,
     }),
     [],
   );
 
-  const onTimeUpdateEvent = () => {
-    const video = element.current;
-    if (!video) return;
-    onTime.current?.(video.currentTime);
-    const current = clip.current;
-    if (!current || current.end === null || video.currentTime < current.end) return;
-    if (loopRef.current) {
-      video.currentTime = current.start;
-    } else {
-      video.pause();
-      clip.current = null;
-    }
-  };
-
   return (
-    <Box pos="relative" bg="black" style={{ borderRadius: "var(--mantine-radius-md)", overflow: "hidden" }}>
+    <Box
+      pos="relative"
+      bg="black"
+      mx="auto"
+      maw={`calc((${maxHeight}) * ${aspect})`}
+      style={{ borderRadius: "var(--mantine-radius-md)", overflow: "hidden" }}
+    >
       <video
         ref={element}
         src={src}
         aria-label={label}
-        controls
+        controls={controls}
+        muted={muted}
         preload="auto"
         playsInline
-        onTimeUpdate={onTimeUpdateEvent}
-        onSeeked={() => element.current && onTime.current?.(element.current.currentTime)}
-        style={{ display: "block", width: "100%", maxHeight, objectFit: "contain" }}
+        style={{ display: "block", width: "100%", height: "auto", aspectRatio: String(aspect) }}
       />
       {children}
     </Box>

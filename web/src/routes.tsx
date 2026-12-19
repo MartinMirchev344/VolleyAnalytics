@@ -7,6 +7,7 @@ import { MatchesPage } from "./pages/MatchesPage";
 import { MatchPage } from "./pages/MatchPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { ReviewPage } from "./pages/ReviewPage";
+import { TouchesPage } from "./pages/TouchesPage";
 
 export const routes: RouteObject[] = [
   {
@@ -22,6 +23,7 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, element: <BoxScorePage /> },
           { path: "review", element: <ReviewPage /> },
+          { path: "touches", element: <TouchesPage /> },
         ],
       },
       { path: "*", element: <NotFoundPage /> },

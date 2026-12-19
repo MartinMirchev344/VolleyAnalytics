@@ -9,6 +9,7 @@ import { formatDate, setsWon } from "../lib/volley";
 const TABS = [
   { value: "boxscore", path: "", label: "Box score" },
   { value: "review", path: "review", label: "Point review" },
+  { value: "touches", path: "touches", label: "Touch checking" },
 ];
 
 /** A match's header and its tabs; the open tab's page shows below. */
@@ -38,7 +39,7 @@ export function MatchPage() {
     ? [data.competition, formatDate(data.starts_at), data.venue, data.city].filter(Boolean)
     : [];
   return (
-    <Container size="xl">
+    <Container size={compact ? "100%" : "xl"} px={compact ? "md" : undefined}>
       <Breadcrumbs my={compact ? 4 : "sm"}>
         <Anchor component={Link} to="/">
           Matches

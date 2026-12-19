@@ -288,6 +288,12 @@ drive the video), and adds: U undoes the last decision, Backspace clears a revie
 loops the clip, the list filters to the rallies still to review or those changed from the
 model's call, the model's suggestion is marked apart from the reviewed call, and a table
 shows what the model mistook for what. The address keeps the open rally across reloads.
+The Touch checking tab does what the `jerseys` page does, with the same keys: each touch's
+clip stops on its frame with the player's box drawn over the video (when `app` has
+`--detections`) and zoomed beside it, a click zooms anywhere else, the jersey number is
+typed straight away, and skills, grades, rejected or added touches, checked sets, names and
+liberos are fixed in place. Its list filters to the touches without a number or the
+rejected ones.
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics app --detections outputs/match/near-v1.json outputs/match/far-v1.json

@@ -118,3 +118,64 @@ export function withDecision(list: Schemas["RallyList"], rallyId: string, call: 
     },
   };
 }
+
+const touchEntry = (
+  id: number,
+  fields: Partial<Schemas["TouchEntry"]> = {},
+): Schemas["TouchEntry"] => ({
+  id: `00000000-0000-4000-9000-0000000000${String(id).padStart(2, "0")}`,
+  rally_id: "00000000-0000-4000-8000-000000000001",
+  set: 1,
+  rally: 1,
+  score: { home: 0, away: 1 },
+  rally_start_sec: 20,
+  rally_end_sec: 30,
+  sequence: id,
+  skill: "attack",
+  model_skill: null,
+  grade: "kill",
+  model_grade: null,
+  checked_grade: null,
+  source: "model",
+  confidence: 0.9,
+  video_sec: 28,
+  rejected: false,
+  checked_by_person: false,
+  jersey: null,
+  clip: { start: 27, end: 29, at: 28 },
+  suggestion: null,
+  why: null,
+  ...fields,
+});
+
+export const touchList: Schemas["TouchList"] = {
+  match_id: MATCH_ID,
+  teams: { home: "Pirin Razlog", away: "Metalurg Pernik" },
+  followed_side: "away",
+  fps: 30,
+  touches: [
+    touchEntry(1, { jersey: 7 }),
+    touchEntry(2, {
+      rally: 2,
+      skill: "reception",
+      grade: "ok",
+      video_sec: 42,
+      clip: { start: 41, end: 43, at: 42 },
+      suggestion: 11,
+      why: "received the last serve",
+    }),
+    touchEntry(3, {
+      rally: 2,
+      skill: "dig",
+      grade: "good",
+      source: "human",
+      confidence: null,
+      video_sec: 45,
+      clip: { start: 44, end: 46, at: 45 },
+    }),
+  ],
+  checked: 3,
+  named: 1,
+  sets: [{ set: 1, checked: false }],
+  roster: [{ jersey_number: 7, name: "Ivan Petrov", libero: false, touches: 1 }],
+};

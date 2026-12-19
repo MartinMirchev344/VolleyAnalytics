@@ -30,6 +30,7 @@ import { useParams, useSearchParams } from "react-router";
 import { api } from "../api/client";
 import { VideoPlayer, type VideoHandle } from "../components/VideoPlayer";
 import { useShortcuts } from "../hooks/useShortcuts";
+import { scrollIntoList } from "../lib/dom";
 import {
   CALL_HINTS,
   callLabel,
@@ -230,14 +231,7 @@ export function ReviewPage() {
     if (!rallyId) return;
     playClip();
     // Scroll the list only (scrollIntoView would scroll the whole page too).
-    const viewport = list.current;
-    const item = viewport?.querySelector(`[data-rally-id="${rallyId}"]`);
-    if (viewport && item) {
-      const outer = viewport.getBoundingClientRect();
-      const inner = item.getBoundingClientRect();
-      if (inner.top < outer.top) viewport.scrollTop -= outer.top - inner.top;
-      else if (inner.bottom > outer.bottom) viewport.scrollTop += inner.bottom - outer.bottom;
-    }
+    scrollIntoList(list.current, list.current?.querySelector(`[data-rally-id="${rallyId}"]`));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the rally changes
   }, [rallyId]);
 
@@ -318,6 +312,7 @@ export function ReviewPage() {
   );
   const shown = rallies.filter(FILTERS[filter].test);
   const hasVideo = matchQuery.data ? matchQuery.data.video !== null : true;
+  const video = matchQuery.data?.video;
 
   return (
     <Grid gap="md">
@@ -352,6 +347,7 @@ export function ReviewPage() {
               loop={loop}
               rate={Number(rate)}
               maxHeight="max(260px, calc(100vh - 330px))"
+              aspect={video ? video.width / video.height : undefined}
             />
           ) : (
             <Alert color="gray">This match has no video. Decisions still work.</Alert>

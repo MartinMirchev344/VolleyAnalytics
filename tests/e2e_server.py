@@ -3,6 +3,8 @@ end-to-end tests (web/playwright.config.ts starts it). Needs TEST_DATABASE_URL a
 interface (web/dist). The schema is replaced on every start."""
 
 import argparse
+import hashlib
+import json
 import tempfile
 from pathlib import Path
 
@@ -22,6 +24,8 @@ from volleyanalytics.storage import LocalStorage
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = "vv_e2e"
 FPS, SECONDS, WIDTH, HEIGHT = 10, 140, 320, 180
+# The player box of the first touch (an attack at 28 s, confidence 0.9; see seed.py).
+PLAYER_BOX = [100, 40, 160, 150]
 
 
 def write_video(path: Path) -> None:
@@ -73,7 +77,34 @@ def main() -> None:
                 "duration_sec": float(SECONDS),
             },
         )
-    app = create_app(engine=engine, storage=LocalStorage(storage), ui_dir=ROOT / "web" / "dist")
+    detections = storage / "near.json"
+    detections.write_text(
+        json.dumps(
+            {
+                "video_sha256": hashlib.sha256(b"E2E").hexdigest(),  # as seed_match sets it
+                "side": "near",
+                "clips": [
+                    {
+                        "detections": [
+                            {
+                                "frame_index": 28 * FPS,
+                                "class": "spike",
+                                "score": 0.9,
+                                "bbox": PLAYER_BOX,
+                            }
+                        ]
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    app = create_app(
+        engine=engine,
+        storage=LocalStorage(storage),
+        ui_dir=ROOT / "web" / "dist",
+        detections=[detections],
+    )
     print(f"End-to-end server: http://127.0.0.1:{args.port}", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
 

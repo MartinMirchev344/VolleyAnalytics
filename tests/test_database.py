@@ -130,6 +130,4 @@ def test_records_of_two_organizations_cannot_be_linked(database):
         spare = Team(name="Visitors", organization_id=other_id)
         session.add(spare)
         session.flush()
-        session.add(
-            Match(home_team_id=theirs_id, away_team_id=spare.id, organization_id=other_id)
-        )
+        session.add(Match(home_team_id=theirs_id, away_team_id=spare.id, organization_id=other_id))

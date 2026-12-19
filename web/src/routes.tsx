@@ -2,6 +2,7 @@ import type { RouteObject } from "react-router";
 
 import { Layout } from "./components/Layout";
 import { BoxScorePage } from "./pages/BoxScorePage";
+import { DetailsPage } from "./pages/DetailsPage";
 import { ErrorPage } from "./pages/ErrorPage";
 import { MatchesPage } from "./pages/MatchesPage";
 import { MatchPage } from "./pages/MatchPage";
@@ -24,6 +25,7 @@ export const routes: RouteObject[] = [
           { index: true, element: <BoxScorePage /> },
           { path: "review", element: <ReviewPage /> },
           { path: "touches", element: <TouchesPage /> },
+          { path: "details", element: <DetailsPage /> },
         ],
       },
       { path: "*", element: <NotFoundPage /> },

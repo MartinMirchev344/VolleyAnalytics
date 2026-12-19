@@ -271,7 +271,8 @@ match's details, box score (`?reviewed_only=true` for reviewed records only), ra
 with the model's and the reviewed calls, and video (with byte ranges, so the player can
 seek). It stores point review decisions and touch checks through the same code as the
 `review` and `jerseys` pages: a jersey number, a rejected touch, a corrected skill or
-grade, an added or removed touch, a checked set, a player's name or libero flag. With
+grade, an added or removed touch, a checked set, a player's name, number or libero flag;
+and corrected match details and team names. With
 `--detections`, it boxes each touch's player from saved action detections, using only
 the files made from that match's video. FastAPI describes the API at `/docs` while the
 app runs. Requests for any other host name than this computer's are refused, and changes
@@ -293,7 +294,10 @@ clip stops on its frame with the player's box drawn over the video (when `app` h
 `--detections`) and zoomed beside it, a click zooms anywhere else, the jersey number is
 typed straight away, and skills, grades, rejected or added touches, checked sets, names and
 liberos are fixed in place. Its list filters to the touches without a number or the
-rejected ones.
+rejected ones. The Details tab corrects the match's competition, start time, venue, city,
+spectators and referees, renames either team (in all its matches; two teams of one
+organization cannot share a name), and edits the followed team's roster: names, liberos
+and jersey numbers (a new number keeps the player's touches).
 
 ```powershell
 .\.venv\Scripts\python.exe -m volleyanalytics app --detections outputs/match/near-v1.json outputs/match/far-v1.json

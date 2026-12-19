@@ -13,7 +13,6 @@ import {
   Select,
   Skeleton,
   Stack,
-  Table,
   Text,
   TextInput,
   Title,
@@ -26,7 +25,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useParams, useSearchParams } from "react-router";
 
-import { api, type Schemas } from "../api/client";
+import { api } from "../api/client";
+import { RosterTable } from "../components/RosterTable";
 import { VideoPlayer, type VideoHandle } from "../components/VideoPlayer";
 import { shortcutKey, useShortcuts } from "../hooks/useShortcuts";
 import { scrollIntoList } from "../lib/dom";
@@ -125,61 +125,6 @@ function TouchItem({ touch, selected, onSelect }: { touch: Touch; selected: bool
   );
 }
 
-function RosterTable({
-  roster,
-  onChange,
-}: {
-  roster: Schemas["RosterEntry"][];
-  onChange: (jersey: number, change: Schemas["PlayerChange"]) => void;
-}) {
-  return (
-    <Table withTableBorder fz="sm" verticalSpacing={4} maw={560} aria-label="Roster">
-      <Table.Thead>
-        <Table.Tr>
-          <Table.Th w={50}>#</Table.Th>
-          <Table.Th>Name (optional)</Table.Th>
-          <Table.Th w={70}>Libero</Table.Th>
-          <Table.Th w={80} ta="right">
-            Touches
-          </Table.Th>
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {roster.map((player) => (
-          <Table.Tr key={`${player.jersey_number}-${player.name ?? ""}`}>
-            <Table.Td ff="monospace">{player.jersey_number}</Table.Td>
-            <Table.Td>
-              <TextInput
-                size="xs"
-                aria-label={`Name of #${player.jersey_number}`}
-                placeholder={`#${player.jersey_number}`}
-                defaultValue={player.name ?? ""}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") event.currentTarget.blur();
-                }}
-                onBlur={(event) => {
-                  const name = event.currentTarget.value.trim();
-                  if (name !== (player.name ?? "")) onChange(player.jersey_number, { name });
-                }}
-              />
-            </Table.Td>
-            <Table.Td>
-              <Checkbox
-                aria-label={`#${player.jersey_number} is a libero`}
-                checked={player.libero}
-                onChange={(event) => onChange(player.jersey_number, { libero: event.currentTarget.checked })}
-              />
-            </Table.Td>
-            <Table.Td ta="right" ff="monospace">
-              {player.touches}
-            </Table.Td>
-          </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
-  );
-}
-
 const KEYS: [string, string][] = [
   ["0–9 Enter", "give the number (an empty Enter skips)"],
   ["Delete", "take the number away"],
@@ -239,7 +184,8 @@ export function TouchesPage() {
         next.set("touch", target.id);
         return next;
       },
-      { replace: true },
+      // At once, not as a transition: the next key press must see the new selection.
+      { replace: true, flushSync: true },
     );
   };
   const setFilter = (next: string) =>
@@ -250,7 +196,8 @@ export function TouchesPage() {
         else updated.set("show", next);
         return updated;
       },
-      { replace: true },
+      // At once, not as a transition: the next key press must see the new selection.
+      { replace: true, flushSync: true },
     );
 
   const playClip = () => touch && player.current?.playClip(touch.clip.start, touch.clip.end, touch.clip.at);
@@ -341,15 +288,14 @@ export function TouchesPage() {
     return () => cancelAnimationFrame(frame);
   }, []);
 
+  // Numbers the changes, so an answer to an older one never covers a newer one.
+  const sequence = useRef(0);
   const change = useMutation({
-    mutationFn: ({ run }: Change) => run(),
-    onMutate: ({ optimistic }) => {
-      const before = queryClient.getQueryData<TouchList>(["touches", matchId]);
-      if (optimistic && before) queryClient.setQueryData(["touches", matchId], optimistic(before));
-      return { before };
-    },
-    onSuccess: (answer, { then, touchId: changed }) => {
-      queryClient.setQueryData(["touches", matchId], answer);
+    // Changes save one after another, in the order they were made.
+    scope: { id: `touches-${matchId}` },
+    mutationFn: ({ run }: Change & { number: number }) => run(),
+    onSuccess: (answer, { then, touchId: changed, number }) => {
+      if (number === sequence.current) queryClient.setQueryData(["touches", matchId], answer);
       void queryClient.invalidateQueries({ queryKey: ["boxscore", matchId] });
       void queryClient.invalidateQueries({ queryKey: ["rallies", matchId] });
       setDraft(null);
@@ -364,14 +310,22 @@ export function TouchesPage() {
       }
       if (then !== "none") focusInput();
     },
-    onError: (failure, { optimistic }, context) => {
-      if (optimistic && context?.before) queryClient.setQueryData(["touches", matchId], context.before);
+    onError: (failure, { optimistic }) => {
+      // Show what is saved again.
+      if (optimistic) void queryClient.invalidateQueries({ queryKey: ["touches", matchId] });
       setError({ id: touch?.id, message: failure.message });
       notifications.show({ color: "red", title: "The change was not saved", message: failure.message });
     },
   });
   const send = (run: () => Promise<TouchList>, then: Then, optimistic?: Change["optimistic"]) => {
-    if (!change.isPending) change.mutate({ run, then, touchId: touch?.id, optimistic });
+    // A step that moves on to another touch waits for the last one (a held key repeats);
+    // changes that stay in place (set checks, names, liberos) queue up instead.
+    if (then !== "none" && change.isPending) return;
+    // Shown at once, in the same event as the click, before the change is saved.
+    const before = queryClient.getQueryData<TouchList>(["touches", matchId]);
+    if (optimistic && before) queryClient.setQueryData(["touches", matchId], optimistic(before));
+    sequence.current += 1;
+    change.mutate({ run, then, touchId: touch?.id, optimistic, number: sequence.current });
   };
 
   const submit = () => {

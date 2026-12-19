@@ -14,6 +14,7 @@ from volleyanalytics.api.schemas import (
     TouchChange,
     TouchList,
 )
+from volleyanalytics.details import renumber
 from volleyanalytics.jerseys import (
     add_touch,
     assign,
@@ -88,7 +89,11 @@ def set_checked(set_number: int, body: SetCheck, match: MatchDep, session: Sessi
 
 @router.patch("/roster/{jersey_number}", response_model=TouchList)
 def change_player(jersey_number: int, body: PlayerChange, match: MatchDep, session: SessionDep):
-    """Name the followed team's player wearing this number, or mark a libero."""
+    """Name the followed team's player wearing this number, mark a libero, or give the
+    player another number (their touches stay theirs)."""
+    if body.number is not None:
+        renumber(session, match.id, jersey_number, body.number)
+        jersey_number = body.number
     update_player(session, match.id, jersey_number, body.name, body.libero)
     session.commit()
     return touches(session, match.id)

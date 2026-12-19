@@ -9,7 +9,16 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
 
 from volleyanalytics.api.deps import MatchDep, OrganizationDep, SessionDep, StorageDep
-from volleyanalytics.api.schemas import BoxScore, MatchDetail, MatchSummary, VideoInfo
+from volleyanalytics.api.schemas import (
+    BoxScore,
+    MatchChange,
+    MatchDetail,
+    MatchSummary,
+    Side,
+    TeamChange,
+    VideoInfo,
+)
+from volleyanalytics.details import rename_team, update_match
 from volleyanalytics.models import Match, Rally, Team, Video
 from volleyanalytics.stats import match_report
 from volleyanalytics.storage import LocalStorage
@@ -66,16 +75,38 @@ def list_matches(session: SessionDep, organization: OrganizationDep):
     return _summaries(session, organization)
 
 
-@router.get("/{match_id}", response_model=MatchDetail)
-def get_match(match: MatchDep, session: SessionDep):
+def _detail(session: Session, match: Match) -> dict:
     (summary,) = _summaries(session, match.organization_id, match.id)
     video = session.scalar(select(Video).where(Video.match_id == match.id))
     return {
         **summary,
         "spectators": match.spectators,
         "referees": [name for name in (match.first_referee, match.second_referee) if name],
+        "first_referee": match.first_referee,
+        "second_referee": match.second_referee,
         "video": VideoInfo.model_validate(video, from_attributes=True) if video else None,
     }
+
+
+@router.get("/{match_id}", response_model=MatchDetail)
+def get_match(match: MatchDep, session: SessionDep):
+    return _detail(session, match)
+
+
+@router.patch("/{match_id}", response_model=MatchDetail)
+def change_match(body: MatchChange, match: MatchDep, session: SessionDep):
+    """Correct the match's details: competition, start, venue, city, spectators, referees."""
+    update_match(session, match.id, body.model_dump(exclude_unset=True))
+    session.commit()
+    return _detail(session, match)
+
+
+@router.patch("/{match_id}/teams/{side}", response_model=MatchDetail)
+def change_team(side: Side, body: TeamChange, match: MatchDep, session: SessionDep):
+    """Rename the home or away team; the name changes in all the team's matches."""
+    rename_team(session, match.id, side, body.name)
+    session.commit()
+    return _detail(session, match)
 
 
 @router.get("/{match_id}/boxscore", response_model=BoxScore)

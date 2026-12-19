@@ -10,6 +10,7 @@ const TABS = [
   { value: "boxscore", path: "", label: "Box score" },
   { value: "review", path: "review", label: "Point review" },
   { value: "touches", path: "touches", label: "Touch checking" },
+  { value: "details", path: "details", label: "Details" },
 ];
 
 /** A match's header and its tabs; the open tab's page shows below. */
@@ -22,7 +23,7 @@ export function MatchPage() {
   const path = location.pathname.slice(base.length).replace(/^\//, "").split("/")[0] ?? "";
   const current = TABS.find((tab) => tab.path === path)?.value ?? null;
   // The review screens need the height for the video.
-  const compact = current !== null && current !== "boxscore";
+  const compact = current === "review" || current === "touches";
 
   if (match.isError) {
     return (

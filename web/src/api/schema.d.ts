@@ -52,7 +52,31 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change Match
+         * @description Correct the match's details: competition, start, venue, city, spectators, referees.
+         */
+        patch: operations["change_match_api_matches__match_id__patch"];
+        trace?: never;
+    };
+    "/api/matches/{match_id}/teams/{side}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change Team
+         * @description Rename the home or away team; the name changes in all the team's matches.
+         */
+        patch: operations["change_team_api_matches__match_id__teams__side__patch"];
         trace?: never;
     };
     "/api/matches/{match_id}/boxscore": {
@@ -257,7 +281,8 @@ export interface paths {
         head?: never;
         /**
          * Change Player
-         * @description Name the followed team's player wearing this number, or mark a libero.
+         * @description Name the followed team's player wearing this number, mark a libero, or give the
+         *     player another number (their touches stay theirs).
          */
         patch: operations["change_player_api_matches__match_id__roster__jersey_number__patch"];
         trace?: never;
@@ -380,6 +405,26 @@ export interface components {
             /** Jersey Number */
             jersey_number: number | null;
         };
+        /**
+         * MatchChange
+         * @description The details to change; a missing field stays as it is, null clears one.
+         */
+        MatchChange: {
+            /** Competition */
+            competition?: string | null;
+            /** Starts At */
+            starts_at?: string | null;
+            /** Venue */
+            venue?: string | null;
+            /** City */
+            city?: string | null;
+            /** Spectators */
+            spectators?: number | null;
+            /** First Referee */
+            first_referee?: string | null;
+            /** Second Referee */
+            second_referee?: string | null;
+        };
         /** MatchDetail */
         MatchDetail: {
             /**
@@ -409,6 +454,10 @@ export interface components {
             spectators: number | null;
             /** Referees */
             referees: string[];
+            /** First Referee */
+            first_referee: string | null;
+            /** Second Referee */
+            second_referee: string | null;
             video: components["schemas"]["VideoInfo"] | null;
         };
         /** MatchSummary */
@@ -464,6 +513,8 @@ export interface components {
             name?: string | null;
             /** Libero */
             libero?: boolean | null;
+            /** Number */
+            number?: number | null;
         };
         /** PlayerLine */
         PlayerLine: {
@@ -669,6 +720,11 @@ export interface components {
             /** Unreviewed Touches */
             unreviewed_touches: number;
         };
+        /** TeamChange */
+        TeamChange: {
+            /** Name */
+            name: string;
+        };
         /** TeamNames */
         TeamNames: {
             /** Home */
@@ -853,6 +909,77 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_match_api_matches__match_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                match_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MatchChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_team_api_matches__match_id__teams__side__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                side: "home" | "away";
+                match_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamChange"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

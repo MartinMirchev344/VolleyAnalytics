@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 Side = Literal["home", "away"]
 
@@ -39,7 +39,29 @@ class VideoInfo(BaseModel):
 class MatchDetail(MatchSummary):
     spectators: int | None
     referees: list[str]
+    first_referee: str | None
+    second_referee: str | None
     video: VideoInfo | None
+
+
+class MatchChange(BaseModel):
+    """The details to change; a missing field stays as it is, null clears one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    competition: str | None = Field(default=None, max_length=200)
+    starts_at: datetime | None = None
+    venue: str | None = Field(default=None, max_length=200)
+    city: str | None = Field(default=None, max_length=200)
+    spectators: int | None = Field(default=None, ge=0)
+    first_referee: str | None = Field(default=None, max_length=200)
+    second_referee: str | None = Field(default=None, max_length=200)
+
+
+class TeamChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(max_length=200)
 
 
 class ServeLine(BaseModel):
@@ -291,3 +313,5 @@ class PlayerChange(BaseModel):
     # A blank name goes back to "#N"; a missing field stays as it is.
     name: str | None = None
     libero: bool | None = None
+    # A new jersey number for the player; their touches stay theirs.
+    number: int | None = Field(default=None, ge=0, le=99)

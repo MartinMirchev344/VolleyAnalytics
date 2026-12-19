@@ -204,7 +204,8 @@ export function ReviewPage() {
         next.set("rally", target.id);
         return next;
       },
-      { replace: true },
+      // At once, not as a transition: the next key press must see the new selection.
+      { replace: true, flushSync: true },
     );
   };
   const setFilter = (value: string) =>
@@ -215,7 +216,8 @@ export function ReviewPage() {
         else next.set("show", value);
         return next;
       },
-      { replace: true },
+      // At once, not as a transition: the next key press must see the new selection.
+      { replace: true, flushSync: true },
     );
 
   const playClip = (from: "clip" | "rally" = "clip") => {

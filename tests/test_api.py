@@ -270,6 +270,67 @@ def test_touch_checking_changes_players_skills_and_touches(database, tmp_path):
     assert client.patch(f"{base}/roster/99", json={"libero": True}).status_code == 400
 
 
+@pytest.mark.integration
+def test_match_details_team_names_and_jersey_numbers_are_corrected(database):
+    with Session(database) as session, session.begin():
+        match_id = seed_match(session, "Local").id
+        other = Organization(name="Other club")
+        session.add(other)
+        session.flush()
+        their_match = seed_match(session, "Other", organization=other.id).id
+        seed_match(session, "Taken")  # a second local match, whose teams' names are taken
+    client = _client(create_app(engine=database))
+    url = f"/api/matches/{match_id}"
+
+    changed = client.patch(
+        url,
+        json={
+            "venue": "  Sports   Hall ",
+            "city": "Razlog",
+            "spectators": 250,
+            "second_referee": "B. Referee",
+            "starts_at": "2026-11-02T18:30:00+02:00",
+            "competition": "",
+        },
+    ).json()
+    assert (changed["venue"], changed["city"], changed["spectators"]) == (
+        "Sports Hall",
+        "Razlog",
+        250,
+    )
+    assert changed["referees"] == ["A. Referee", "B. Referee"]
+    assert changed["starts_at"] == "2026-11-02T16:30:00Z"
+    assert changed["competition"] is None  # blank clears it
+    # A missing field stays; null clears one.
+    assert client.patch(url, json={"city": None}).json()["venue"] == "Sports Hall"
+    assert client.get(url).json()["city"] is None
+    assert client.patch(url, json={"spectators": -1}).status_code == 422
+    assert client.patch(url, json={"home_team": "x"}).status_code == 422
+    assert client.patch(url, json={"starts_at": "2026-11-02T18:30:00"}).status_code == 400
+
+    renamed = client.patch(f"{url}/teams/away", json={"name": " New  Away "}).json()
+    assert renamed["away_team"] == "New Away"
+    taken = client.patch(f"{url}/teams/home", json={"name": "Taken Home"})
+    assert taken.status_code == 400 and "already called" in taken.json()["detail"]
+    # Another organization may use the name; a blank name or a third side is refused.
+    assert client.patch(f"{url}/teams/home", json={"name": "Other Home"}).status_code == 200
+    assert client.patch(f"{url}/teams/home", json={"name": "  "}).status_code == 400
+    assert client.patch(f"{url}/teams/both", json={"name": "Both"}).status_code == 422
+
+    roster = f"{url}/roster/7"
+    moved = client.patch(roster, json={"number": 9}).json()
+    assert [(p["jersey_number"], p["name"]) for p in moved["roster"]] == [(9, "Local Hitter")]
+    assert [t["jersey"] for t in moved["touches"]] == [9, 9, 9]
+    both = client.patch(f"{url}/roster/9", json={"number": 7, "libero": True}).json()
+    assert [(p["jersey_number"], p["libero"]) for p in both["roster"]] == [(7, True)]
+    assert client.patch(f"{url}/roster/8", json={"number": 9}).status_code == 400
+    assert client.patch(roster, json={"number": 100}).status_code == 422
+
+    # Another organization's match cannot be changed.
+    for path, body in (("", {"venue": "x"}), ("/teams/home", {"name": "x"})):
+        assert client.patch(f"/api/matches/{their_match}{path}", json=body).status_code == 404
+
+
 def test_the_interfaces_copy_of_the_api_description_is_current():
     from pathlib import Path
 

@@ -77,6 +77,10 @@ export const api = {
     request<Schemas["TouchList"]>(`${match(id)}/sets/${set}/checked`, "PUT", {
       checked,
     } satisfies Schemas["SetCheck"]),
+  changeMatch: (id: string, change: Schemas["MatchChange"]) =>
+    request<Schemas["MatchDetail"]>(match(id), "PATCH", change),
+  renameTeam: (id: string, side: "home" | "away", name: string) =>
+    request<Schemas["MatchDetail"]>(`${match(id)}/teams/${side}`, "PATCH", { name } satisfies Schemas["TeamChange"]),
   changePlayer: (id: string, jersey: number, change: Schemas["PlayerChange"]) =>
     request<Schemas["TouchList"]>(`${match(id)}/roster/${jersey}`, "PATCH", change),
 };

@@ -89,6 +89,125 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "matches"
+        ],
+        "summary": "Change Match",
+        "description": "Correct the match's details: competition, start, venue, city, spectators, referees.",
+        "operationId": "change_match_api_matches__match_id__patch",
+        "parameters": [
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/matches/{match_id}/teams/{side}": {
+      "patch": {
+        "tags": [
+          "matches"
+        ],
+        "summary": "Change Team",
+        "description": "Rename the home or away team; the name changes in all the team's matches.",
+        "operationId": "change_team_api_matches__match_id__teams__side__patch",
+        "parameters": [
+          {
+            "name": "side",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "home",
+                "away"
+              ],
+              "type": "string",
+              "title": "Side"
+            }
+          },
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Match Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/matches/{match_id}/boxscore": {
@@ -682,7 +801,7 @@
           "touch checking"
         ],
         "summary": "Change Player",
-        "description": "Name the followed team's player wearing this number, or mark a libero.",
+        "description": "Name the followed team's player wearing this number, mark a libero, or give the\nplayer another number (their touches stay theirs).",
         "operationId": "change_player_api_matches__match_id__roster__jersey_number__patch",
         "parameters": [
           {
@@ -1104,6 +1223,98 @@
         ],
         "title": "JerseyChange"
       },
+      "MatchChange": {
+        "properties": {
+          "competition": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Competition"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts At"
+          },
+          "venue": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "spectators": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spectators"
+          },
+          "first_referee": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Referee"
+          },
+          "second_referee": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Second Referee"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MatchChange",
+        "description": "The details to change; a missing field stays as it is, null clears one."
+      },
       "MatchDetail": {
         "properties": {
           "id": {
@@ -1208,6 +1419,28 @@
             "type": "array",
             "title": "Referees"
           },
+          "first_referee": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Referee"
+          },
+          "second_referee": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Second Referee"
+          },
           "video": {
             "anyOf": [
               {
@@ -1233,6 +1466,8 @@
           "has_video",
           "spectators",
           "referees",
+          "first_referee",
+          "second_referee",
           "video"
         ],
         "title": "MatchDetail"
@@ -1421,6 +1656,19 @@
               }
             ],
             "title": "Libero"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 99.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
           }
         },
         "type": "object",
@@ -2037,6 +2285,21 @@
           "unreviewed_touches"
         ],
         "title": "SkillLine"
+      },
+      "TeamChange": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "TeamChange"
       },
       "TeamNames": {
         "properties": {

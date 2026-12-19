@@ -23,6 +23,8 @@ export const detail: Schemas["MatchDetail"] = {
   ...summary,
   spectators: null,
   referees: ["A. Referee"],
+  first_referee: "A. Referee",
+  second_referee: null,
   video: { width: 1280, height: 720, fps: 30, frame_count: 141099, duration_sec: 4703.3 },
 };
 

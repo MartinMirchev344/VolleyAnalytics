@@ -84,10 +84,17 @@ test("numbers, rejections and added touches are saved from the keyboard", async 
 
 test("a set is marked checked and a player renamed", async ({ page }) => {
   const matchId = await openTouches(page);
+  // Two quick clicks: both are saved, in order, and the box ends unchecked.
   const checked = page.getByRole("checkbox", { name: "Set 1 checked" });
-  await checked.check();
+  await checked.click();
+  await expect(checked).toBeChecked();
+  await checked.click();
+  await expect(checked).not.toBeChecked();
+  await expect.poll(async () => (await touchesOf(page, matchId)).sets[0].checked).toBe(false);
+  await checked.click();
   await expect.poll(async () => (await touchesOf(page, matchId)).sets[0].checked).toBe(true);
-  await checked.uncheck();
+  await expect(checked).toBeChecked();
+  await checked.click();
   await expect.poll(async () => (await touchesOf(page, matchId)).sets[0].checked).toBe(false);
 
   const name = page.getByLabel("Name of #7");

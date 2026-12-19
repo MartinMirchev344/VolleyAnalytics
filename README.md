@@ -263,6 +263,19 @@ hand.
 .\.venv\Scripts\python.exe -m volleyanalytics match-import --scoreboard outputs/scoreboard/read-v2.json --detections outputs/match/near-v1.json outputs/match/far-v1.json --balls outputs/match/near-v1-balls.json --ball-margin 0.25 --ball-min-confidence 0.5 --min-confidence 0.55 --min-frames 3 --block-min-frames 2 --max-gap 8 --serve-absorbs-sec 1.5 --far-rules min_confidence=0.25 min_frames=1 max_gap=2 block_min_frames=none --far-skills serve reception dig --team guest --home-team "<home team>" --away-team "<away team>"
 ```
 
+`app` serves the web app on this computer only: an API under `/api` and the built
+interface from `web/dist`. The API acts for one organization (a club account) and never
+shows another's matches; until sign-in exists that is always the local organization,
+which the CLI also uses. It lists the matches with their set scores and serves each
+match's details, box score (`?reviewed_only=true` for reviewed records only), rallies
+with the model's and the reviewed calls, and video (with byte ranges, so the player can
+seek). FastAPI describes the API at `/docs` while the app runs. Requests for any other
+host name than this computer's are refused.
+
+```powershell
+.\.venv\Scripts\python.exe -m volleyanalytics app
+```
+
 `review` checks how each point was won, for a match that follows one team, on a local
 page that only this computer can open. For each rally it plays the end of the rally
 (from 2 s before the followed team's last touch the model saw to the score change) and

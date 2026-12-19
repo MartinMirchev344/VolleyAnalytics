@@ -1,22 +1,38 @@
-# Core tools and development checks, tested on Python 3.11 / Windows x64.
+# Core tools, the web app's server and development checks, tested on Python 3.11 / Windows x64.
 # CUDA packages are optional and listed separately in requirements-cuda.txt.
 alembic==1.20.0
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+click==8.5.1
 colorama==0.4.6
+fastapi==0.168.3
 greenlet==3.5.6
+h11==0.16.0
+httpcore2==2.18.1
+httpx2==2.18.1
+idna==3.20
 iniconfig==2.3.1
 mako==1.4.3
 markupsafe==3.0.4
 numpy==2.4.6
 opencv-python==4.14.0.94
+opentelemetry-api==1.46.2
 packaging==26.3
 pluggy==1.7.0
 psycopg==3.3.6
 psycopg-binary==3.3.6
+pydantic==2.14.4
+pydantic-core==2.50.5
 pygments==2.21.0
 pytest==9.1.1
 pyyaml==6.0.3
 ruff==0.17.1
 setuptools==78.1.0
 sqlalchemy==2.0.55
+starlette==1.11.1
+truststore==0.10.5
 typing-extensions==4.16.0
+typing-inspection==0.4.5
 tzdata==2026.5
+uvicorn==0.58.0

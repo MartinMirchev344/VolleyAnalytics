@@ -17,7 +17,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10", "ruff>=0.9,<1"]
+app = ["fastapi>=0.160,<1", "uvicorn>=0.50,<1"]
+dev = ["pytest>=8,<10", "ruff>=0.9,<1", "httpx2>=2.18,<3"]
 
 [project.scripts]
 volleyanalytics = "volleyanalytics.cli:main"

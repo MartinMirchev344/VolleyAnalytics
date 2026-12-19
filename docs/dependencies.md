@@ -22,6 +22,10 @@ describes the core tools, not an approved model checkpoint.
 | ultralytics-thop | AGPL-3.0; https://github.com/ultralytics/thop | Ultralytics dependency |
 | lap | BSD-2-Clause; https://github.com/gatagat/lap | Linear assignment for ByteTrack |
 | matplotlib, polars, psutil, requests | Matplotlib License / MIT / BSD-3-Clause / Apache-2.0 | Ultralytics dependencies |
+| FastAPI, Pydantic | MIT; https://github.com/fastapi/fastapi/blob/master/LICENSE | Web app API and its typed response shapes |
+| Starlette, Uvicorn | BSD-3-Clause; https://github.com/encode/starlette/blob/master/LICENSE.md | Web framework under FastAPI; local server |
+| anyio, h11, click, idna, annotated-doc, annotated-types, typing-inspection, opentelemetry-api | MIT / BSD-3-Clause / Apache-2.0 (opentelemetry-api) | FastAPI and Uvicorn dependencies |
+| httpx2, httpcore2, truststore | BSD-3-Clause / MIT | Test client for the API (development only) |
 
 Do not assume a library license grants rights to its pretrained weights or datasets.
 Before distribution, review installed wheel notices and bundled/transitive libraries

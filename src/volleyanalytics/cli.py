@@ -347,6 +347,11 @@ def build_parser() -> argparse.ArgumentParser:
         "label-studio", help="Start the local Label Studio (localhost only, no telemetry)"
     )
     studio.add_argument("--port", type=int, default=8080)
+    web = commands.add_parser(
+        "app", help="Serve the web app: box scores, point review and touch checking (this computer)"
+    )
+    web.add_argument("--port", type=int, default=8000)
+    web.add_argument("--ui-dir", type=Path, help="Built interface folder (default: web/dist)")
     review = commands.add_parser(
         "review", help="Review how each point was won, on a local page (this computer only)"
     )
@@ -687,6 +692,10 @@ def main(argv: list[str] | None = None) -> int:
             from volleyanalytics.labeling import start_label_studio
 
             return start_label_studio(args.port)
+        elif args.command == "app":
+            from volleyanalytics.api.app import serve
+
+            return serve(args.port, args.ui_dir)
         elif args.command == "review":
             from volleyanalytics.review import rallies, serve_review
 
